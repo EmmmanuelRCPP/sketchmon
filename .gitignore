@@ -1,0 +1,33 @@
+# Dependencies and builds
+node_modules/
+dist/
+build/
+!apps/desktop/build/
+apps/desktop/release/
+apps/desktop/web/
+*.tsbuildinfo
+
+# Env and secrets (NEVER commit these)
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+keystore.properties
+
+# Android build output (the android/ project itself IS committed)
+apps/web/android/app/build/
+apps/web/android/.gradle/
+apps/web/android/local.properties
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+npm-debug.log*
+*.log
+coverage/

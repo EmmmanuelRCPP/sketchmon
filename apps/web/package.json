@@ -1,0 +1,17 @@
+{
+  "name": "@sketchmon/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "React + Vite app shared by Web, Android (Capacitor) and Windows (Electron). Owners: Role B (pre-battle), Role C (battle, theme), Role D (Capacitor, lib/platform). See docs/SPEC.md sections 8-9.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "android:sync": "npm run build && npx cap sync android"
+  },
+  "dependencies": {
+    "@sketchmon/shared": "*"
+  }
+}

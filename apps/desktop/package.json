@@ -1,0 +1,12 @@
+{
+  "name": "@sketchmon/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron shell for Windows. Loads the built web app from ./web. Owner: Role D. See docs/SPEC.md sections 9-10.",
+  "main": "dist/main.js",
+  "scripts": {
+    "copy-web": "node -e \"require('fs').cpSync('../web/dist','web',{recursive:true})\"",
+    "start": "npm run copy-web && electron .",
+    "dist": "npm run copy-web && electron-builder --win nsis"
+  }
+}
