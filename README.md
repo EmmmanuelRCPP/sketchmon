@@ -51,6 +51,19 @@ npm run dev:server     # terminal 1
 npm run dev:web        # terminal 2
 ```
 
+### Offline preview (no server needed)
+
+Until the game server exists, the web app runs against a local mock in `apps/web/src/lib/mock/`: you play a full match against 3 bots in one tab, with the real rules from `packages/shared`.
+
+```bash
+npm i -D typescript                 # once, at the repo root
+npm install
+npm run build:shared
+npm run dev:web                     # open http://localhost:5173/
+```
+
+Add `?speed=10` before the `#` (http://localhost:5173/?speed=10#/) to make every timer 10x shorter while testing. When `lib/socket.ts` is ready, point `lib/game.ts` at it and delete `lib/mock/`.
+
 The `package.json` files have scripts but almost no dependencies yet. Each role installs what they need into their workspace, using the package lists in the spec:
 
 ```bash

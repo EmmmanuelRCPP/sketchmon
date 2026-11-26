@@ -1,0 +1,60 @@
+/* Design tokens (spec section 8 "Look and feel"). Every colour, radius and font in the app comes
+   from here, so one edit restyles Web, Android and Windows together. Owner: Role C. */
+
+:root {
+  /* Surfaces */
+  --color-bg: #f6f3ee;
+  --color-surface: #ffffff;
+  --color-surface-2: #efebe4;
+  --color-border: #ddd6cb;
+  --color-ink: #2b2d42;
+  --color-ink-muted: #6b6d80;
+  --color-ink-inverse: #ffffff;
+
+  /* Brand + feedback */
+  --color-primary: #ef6f3c;
+  --color-primary-hover: #d95c2b;
+  --color-primary-ink: #ffffff;
+  --color-accent: #2b2d42;
+  --color-good: #2e9e5b;
+  --color-warn: #e8a317;
+  --color-bad: #d64545;
+  --color-info: #3c6fd6;
+
+  /* Creature types */
+  --type-rock: #8a6a4f;
+  --type-rock-bg: #f1e7dd;
+  --type-paper: #3c6fd6;
+  --type-paper-bg: #e3ecfb;
+  --type-scissors: #d64563;
+  --type-scissors-bg: #fbe3e8;
+
+  /* HP bar (green > 50%, amber > 20%, red below) */
+  --hp-high: #2e9e5b;
+  --hp-mid: #e8a317;
+  --hp-low: #d64545;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+  --shadow-1: 0 1px 2px rgb(43 45 66 / 0.08), 0 2px 8px rgb(43 45 66 / 0.06);
+  --shadow-2: 0 4px 20px rgb(43 45 66 / 0.14);
+
+  /* Type */
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Touch targets are at least 44px on the phone layout */
+  --tap: 44px;
+}
