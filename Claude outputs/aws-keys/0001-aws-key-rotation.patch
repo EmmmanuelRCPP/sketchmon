@@ -1,0 +1,1735 @@
+From 7f2522b2427b288cabb605f1961c3fcc5a8f96ef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 23:40:48 +0300
+Subject: [PATCH] feat(aws): swap the Learner Lab keys on running services, no
+ redeploy
+
+AWS Academy Learner Lab keys expire every ~4 h, and editing them in the Render
+env group redeploys both services. Both services now accept new keys at
+runtime:
+
+- POST /admin/aws-credentials (Bearer ADMIN_TOKEN, only when it is set):
+  checks the keys against AWS first (game server: STS GetCallerIdentity;
+  REST API: GetItem on the users table), then swaps the S3/DynamoDB clients.
+  Rejected keys change nothing and come back with a hint. GET shows the keys
+  in use (masked), their source (env/admin) and a fingerprint.
+- db/scripts/rotate-aws-keys.js (`npm run aws:keys`): paste the "AWS CLI"
+  block (or --clipboard / --file / --from-env), updates the AWS_* lines in
+  .env in place, wakes each service in ADMIN_URLS and sends the keys.
+  --status shows what each service uses; --watch keeps the free tier awake
+  and resends the keys after a restart.
+- REST API repositories and the image signer go through a runtime that
+  always uses the current clients.
+- ADMIN_TOKEN in render.yaml and .env.example; README section.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CbZbrFQYXjk9rgAC4JQ2Z2
+---
+ .env.example                   |   7 +
+ README.md                      |  24 ++-
+ db/index.js                    |  21 ++-
+ db/package.json                |   3 +-
+ db/scripts/rotate-aws-keys.js  | 324 +++++++++++++++++++++++++++++++++
+ db/src/app.js                  |   4 +-
+ db/src/awsClients.js           |  29 +++
+ db/src/awsCredentials.js       | 116 ++++++++++++
+ db/src/config.js               |   7 +
+ db/src/routes/admin.js         |  41 +++++
+ db/src/storage/imageUrls.js    |  10 +-
+ db/test/admin.test.js          | 105 +++++++++++
+ db/test/awsCredentials.test.js | 106 +++++++++++
+ db/test/rotateAwsKeys.test.js  |  72 ++++++++
+ render.yaml                    |   8 +-
+ server/app.py                  |   6 +-
+ server/aws_credentials.py      | 195 ++++++++++++++++++++
+ server/config.py               |  12 ++
+ server/http_app.py             |  65 ++++++-
+ tests/test_aws_credentials.py  | 198 ++++++++++++++++++++
+ 20 files changed, 1333 insertions(+), 20 deletions(-)
+ create mode 100644 db/scripts/rotate-aws-keys.js
+ create mode 100644 db/src/awsClients.js
+ create mode 100644 db/src/awsCredentials.js
+ create mode 100644 db/src/routes/admin.js
+ create mode 100644 db/test/admin.test.js
+ create mode 100644 db/test/awsCredentials.test.js
+ create mode 100644 db/test/rotateAwsKeys.test.js
+ create mode 100644 server/aws_credentials.py
+ create mode 100644 tests/test_aws_credentials.py
+
+diff --git a/.env.example b/.env.example
+index ba33c16..983ceb2 100644
+--- a/.env.example
++++ b/.env.example
+@@ -33,6 +33,13 @@ DDB_MATCHES_TABLE=sketchmon-matches
+ # Private bucket for drawings. Unset = the game server keeps drawings in memory (offline dev / CI).
+ S3_BUCKET=sketchmon-drawings-heterogeneas
+ 
++# ---- Swapping AWS keys without a redeploy (both services + `npm run aws:keys` in db/) ----------
++# Turns on POST /admin/aws-credentials. Same value as in the Render env group. 32+ random chars:
++#   python -c "import secrets; print(secrets.token_urlsafe(48))"
++ADMIN_TOKEN=
++# Only read by `npm run aws:keys`: the deployed services to send new keys to, comma-separated.
++# ADMIN_URLS=https://sketchmon-game.onrender.com,https://sketchmon-api.onrender.com
++
+ # ---- REST API only (db/) -----------------------------------------------------------------------
+ # Render sets PORT per service; locally the REST API defaults to 3000 and the game server to 5000,
+ # so leave PORT unset in this shared file.
+diff --git a/README.md b/README.md
+index 0e90cfc..0ffdaff 100644
+--- a/README.md
++++ b/README.md
+@@ -61,6 +61,8 @@ One `.env` at the repo root (copy `.env.example`); on Render the `sketchmon-shar
+ | `ALLOW_DEV_LOGIN` | ✅ | — | `0` on Render |
+ | `PUBLIC_URL` | optional | — | only for the in-memory image store |
+ | `IMAGE_URL_TTL_S` | optional | optional | presigned URL lifetime, default 3600 |
++| `ADMIN_TOKEN` | optional | optional | 32+ random chars; turns on `/admin/aws-credentials` (swap the AWS keys without a redeploy) |
++| `ADMIN_URLS` | — | — | only for `npm run aws:keys` on your machine: the two service URLs, comma-separated |
+ 
+ Without `S3_BUCKET` the game server keeps drawings in memory, and without the `DDB_*` tables it doesn't save matches: CI and offline dev need no AWS. JWTs are HS256 `{ sub: userId, username }`, 7 days.
+ 
+@@ -68,7 +70,7 @@ Without `S3_BUCKET` the game server keeps drawings in memory, and without the `D
+ 
+ The team uses an **AWS Academy Learner Lab** account, region **us-west-2** (the lab only allows us-east-1 and us-west-2).
+ 
+-- Credentials: Learner Lab → *Start Lab* → *AWS Details* → *AWS CLI: Show*. Copy `aws_access_key_id`, `aws_secret_access_key` and `aws_session_token` into `.env` as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. They expire when the lab session ends (about 4 h): copy all three again after each *Start Lab* (locally and in Render's `sketchmon-shared` env group).
++- Credentials: Learner Lab → *Start Lab* → *AWS Details* → *AWS CLI: Show*. They expire when the lab session ends (about 4 h). After each *Start Lab*, run `npm run aws:keys` in `db/` (see [New lab keys without a redeploy](#new-lab-keys-without-a-redeploy)): it writes them into `.env` and hands them to the running Render services.
+ - The lab blocks creating IAM users, so there is no `sketchmon-server` user: both services use the lab credentials.
+ - Tables and the bucket stay between lab sessions.
+ 
+@@ -81,6 +83,23 @@ npm run db:check           # can we reach the tables and the bucket?
+ 
+ The bucket itself (`sketchmon-drawings-heterogeneas`, us-west-2, Block Public Access on) is created once in the S3 console. Every script prints which credentials and region it uses, and a `hint:` line when AWS refuses.
+ 
++## New lab keys without a redeploy
++
++Changing the AWS keys in Render's env group redeploys both services. Instead, both services accept new keys at runtime on `POST /admin/aws-credentials` (Bearer `ADMIN_TOKEN`), check them against AWS first (the game server with STS `GetCallerIdentity`, the REST API with a `GetItem` on the users table), and only then swap their S3/DynamoDB clients. Keys AWS rejects change nothing.
++
++Once: put the same `ADMIN_TOKEN` in the Render env group and in your `.env` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), plus `ADMIN_URLS=https://sketchmon-game.onrender.com,https://sketchmon-api.onrender.com` in your `.env` (use the real URLs).
++
++After each *Start Lab*:
++
++```bash
++cd db
++npm run aws:keys                  # paste the "AWS CLI: Show" block (or: -- --clipboard)
++npm run aws:keys -- --status      # which keys each service uses now
++npm run aws:keys -- --watch       # during a demo: keeps the free tier awake, resends after a restart
++```
++
++It updates the three `AWS_*` lines in `.env` (encoding and line endings kept), wakes each service, sends the keys, and prints one `OK`/`FAIL` line per service with the reason. The keys live in memory only: a deploy or a restart (also the free tier waking up) goes back to the env group's values. `--status` shows that (`from its Render env vars`), and `--watch` fixes it by itself. When you redeploy anyway, also paste the current keys into the env group.
++
+ ## REST API (db/)
+ 
+ | Method + path | Auth | Returns |
+@@ -91,6 +110,7 @@ The bucket itself (`sketchmon-drawings-heterogeneas`, us-west-2, Block Public Ac
+ | `GET /api/me` | Bearer | `{ userId, username }` |
+ | `GET /api/gallery?type=rock\|paper\|scissors` | Bearer | `{ creatures: GalleryCreature[] }`, newest first, presigned `imageUrl` |
+ | `GET /api/gallery/stats` | Bearer | `{ matches, wins, creatures }` |
++| `GET` / `POST /admin/aws-credentials` | Bearer `ADMIN_TOKEN` | keys in use (masked) / swap them (only when `ADMIN_TOKEN` is set; same route on the game server) |
+ 
+ Errors are `{ error: "<message>" }`. Run it: `cd db && npm install && npm start` (port 3000), tests: `npm test`. Node 20+; the service and its scripts load `../.env` and `db/.env` themselves, and AWS failures print a `hint:` line saying what to fix (missing/expired/invalid keys, denied region, unreachable AWS).
+ 
+@@ -162,4 +182,4 @@ Copy that file here whenever `rules.ts` changes. `tests/test_rooms.py` checks th
+ 
+ ## Deploy (Render)
+ 
+-`render.yaml` describes both services (`sketchmon-game`, `sketchmon-api`) and the shared env group: Render dashboard → New → Blueprint → this repo, then fill in `JWT_SECRET` (a fresh one) and the AWS keys. Render sets `PORT`; the game server then binds `0.0.0.0`. `ALLOW_DEV_LOGIN` stays `0`. The free tier sleeps when idle: open both `/health` URLs a few minutes before a demo.
++`render.yaml` describes both services (`sketchmon-game`, `sketchmon-api`) and the shared env group: Render dashboard → New → Blueprint → this repo, then fill in `JWT_SECRET` (a fresh one), `ADMIN_TOKEN` (another fresh one) and the AWS keys. Render sets `PORT`; the game server then binds `0.0.0.0`. `ALLOW_DEV_LOGIN` stays `0`. The free tier sleeps when idle: open both `/health` URLs a few minutes before a demo.
+diff --git a/db/index.js b/db/index.js
+index 01131a3..e2c52e2 100644
+--- a/db/index.js
++++ b/db/index.js
+@@ -1,10 +1,9 @@
+ import "./src/env.js"
+-import { DynamoDBClient } from "@aws-sdk/client-dynamodb"
+-import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb"
+-import { S3Client } from "@aws-sdk/client-s3"
+ import { createApp } from "./src/app.js"
+ import { ConfigError, loadConfig } from "./src/config.js"
+ import { describeCredentials } from "./src/awsInfo.js"
++import { awsClientBuilder, awsClientVerifier } from "./src/awsClients.js"
++import { createAwsRuntime } from "./src/awsCredentials.js"
+ import { createDynamoUserRepository } from "./src/repositories/dynamoUserRepository.js"
+ import { createDynamoGalleryRepository } from "./src/repositories/dynamoGalleryRepository.js"
+ import { createImageUrlSigner } from "./src/storage/imageUrls.js"
+@@ -21,12 +20,19 @@ try {
+ }
+ 
+ console.log(describeCredentials(config))
+-const client = new DynamoDBClient({ region: config.awsRegion })
+-const doc = DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } })
++// The AWS clients can be swapped at runtime (POST /admin/aws-credentials, scripts/rotate-aws-keys.js):
++// the repositories and the signer always go through `awsRuntime`.
++const awsRuntime = createAwsRuntime({
++    config,
++    buildClients: awsClientBuilder(config),
++    verify: awsClientVerifier(config),
++    initialKeyId: process.env.AWS_ACCESS_KEY_ID ?? "",
++})
++const doc = awsRuntime.doc
+ const userRepository = createDynamoUserRepository({ doc, tableName: config.usersTable })
+ const galleryRepository = createDynamoGalleryRepository({ doc, tableName: config.creaturesTable })
+ const imageUrls = createImageUrlSigner({
+-    client: new S3Client({ region: config.awsRegion }),
++    getClient: awsRuntime.s3,
+     bucket: config.s3Bucket,
+     expiresIn: config.imageUrlExpiresIn,
+ })
+@@ -35,7 +41,8 @@ if (!config.s3Bucket) {
+     console.warn("S3_BUCKET is not set; gallery entries will have imageUrl: null")
+ }
+ 
+-const app = createApp({ config, userRepository, galleryRepository, imageUrls })
++const app = createApp({ config, userRepository, galleryRepository, imageUrls, awsRuntime })
++if (config.adminToken) console.log("Admin route on: POST /admin/aws-credentials swaps the AWS keys without a redeploy.")
+ 
+ app.listen(config.port, () => {
+     console.log(`API listening on http://localhost:${config.port}`)
+diff --git a/db/package.json b/db/package.json
+index f4887e1..79b61e2 100644
+--- a/db/package.json
++++ b/db/package.json
+@@ -12,7 +12,8 @@
+     "test": "node --test",
+     "db:check": "node scripts/check-connection.js",
+     "db:create-tables": "node scripts/create-tables.js",
+-    "s3:cors": "node scripts/set-bucket-cors.js"
++    "s3:cors": "node scripts/set-bucket-cors.js",
++    "aws:keys": "node scripts/rotate-aws-keys.js"
+   },
+   "dependencies": {
+     "@aws-sdk/client-dynamodb": "^3.1182.0",
+diff --git a/db/scripts/rotate-aws-keys.js b/db/scripts/rotate-aws-keys.js
+new file mode 100644
+index 0000000..10153f8
+--- /dev/null
++++ b/db/scripts/rotate-aws-keys.js
+@@ -0,0 +1,324 @@
++#!/usr/bin/env node
++// Swap the AWS Academy Learner Lab keys on the running servers, without a redeploy.
++//
++//   cd db
++//   npm run aws:keys                 paste the "AWS CLI" block from Learner Lab, then:
++//                                    1. writes the 3 values into ../.env (local dev keeps working)
++//                                    2. wakes each service in ADMIN_URLS and sends them the keys
++//   npm run aws:keys -- --clipboard  same, reading the block from the clipboard (Windows/macOS/Linux)
++//   npm run aws:keys -- --file lab.txt
++//   npm run aws:keys -- --from-env   send the keys already in .env (after editing it by hand)
++//   npm run aws:keys -- --status     which keys each service is using right now
++//   npm run aws:keys -- --watch      keep checking every 5 min: keeps the free tier awake, and
++//                                    resends the keys if a service restarted with old ones
++//   --every <s>    how often --watch checks (default 300)
++//   --url <base>   (repeatable) instead of ADMIN_URLS, e.g. --url http://localhost:5000
++//   --no-env-file  don't write ../.env
++//
++// Needs in ../.env (or db/.env, or the shell):
++//   ADMIN_TOKEN=<same value as in the Render env group>
++//   ADMIN_URLS=https://sketchmon-game.onrender.com,https://sketchmon-api.onrender.com
++//
++// The keys only live in the services' memory: a deploy or a restart goes back to the Render
++// env group's values. Run this again then (or keep --watch running during a demo).
++
++import { execFileSync } from "node:child_process"
++import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
++import { dirname, join } from "node:path"
++import { createInterface } from "node:readline"
++import { fileURLToPath, pathToFileURL } from "node:url"
++import { keyFingerprint, maskKey, parseCredentials } from "../src/awsCredentials.js"
++import { parseEnv } from "../src/env.js"
++
++const ROOT_ENV = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".env")
++const NAMES = { aws_access_key_id: "accessKeyId", aws_secret_access_key: "secretAccessKey", aws_session_token: "sessionToken" }
++const ENV_NAMES = { accessKeyId: "AWS_ACCESS_KEY_ID", secretAccessKey: "AWS_SECRET_ACCESS_KEY", sessionToken: "AWS_SESSION_TOKEN" }
++const WAKE_TIMEOUT_MS = 120_000 // Render's free tier takes up to ~1 min to wake up
++const WATCH_EVERY_S = 300 // --every <seconds> to change
++
++// ---- text in: the Learner Lab block, a .env, PowerShell lines… ---------------------------------
++
++/**
++ * Finds the 3 values in whatever was pasted:
++ *   aws_access_key_id=ASIA...            (Learner Lab "AWS CLI: Show", ~/.aws/credentials)
++ *   AWS_ACCESS_KEY_ID=ASIA...            (.env)
++ *   $Env:AWS_ACCESS_KEY_ID="ASIA..."     (PowerShell)   export / set ... (bash, cmd)
++ * Returns { accessKeyId, secretAccessKey, sessionToken } with whatever was found.
++ */
++export function parseCredentialText(text) {
++    const found = {}
++    const line = /(aws_access_key_id|aws_secret_access_key|aws_session_token)\s*[=:]\s*["']?([^"'\s]+)/gi
++    for (const [, name, value] of String(text).matchAll(line)) {
++        found[NAMES[name.toLowerCase()]] = value
++    }
++    return found
++}
++
++/** Enough to stop reading the paste: id + secret, and the token when the id is temporary. */
++export function isComplete(found) {
++    if (!found.accessKeyId || !found.secretAccessKey) return false
++    return !found.accessKeyId.startsWith("ASIA") || Boolean(found.sessionToken)
++}
++
++// ---- .env out: replace the 3 lines in place, keep everything else ----------------------------
++
++function readText(path) {
++    const data = readFileSync(path)
++    if (data[0] === 0xff && data[1] === 0xfe) return { text: data.subarray(2).toString("utf16le"), encoding: "utf16le" }
++    const bom = data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf
++    return { text: data.subarray(bom ? 3 : 0).toString("utf8"), encoding: bom ? "utf8-bom" : "utf8" }
++}
++
++function writeText(path, text, encoding) {
++    const body =
++        encoding === "utf16le"
++            ? Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")])
++            : Buffer.concat([encoding === "utf8-bom" ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0), Buffer.from(text, "utf8")])
++    const tmp = `${path}.tmp-${process.pid}`
++    writeFileSync(tmp, body)
++    renameSync(tmp, path)
++}
++
++/** Sets AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN in .env text. */
++export function updateEnvText(text, creds) {
++    const eol = text.includes("\r\n") ? "\r\n" : "\n"
++    const lines = text.length ? text.split(/\r?\n/) : []
++    const values = {
++        AWS_ACCESS_KEY_ID: creds.accessKeyId,
++        AWS_SECRET_ACCESS_KEY: creds.secretAccessKey,
++        AWS_SESSION_TOKEN: creds.sessionToken ?? "",
++    }
++    const done = new Set()
++    const out = lines.map((line) => {
++        const m = /^\s*(export\s+)?([A-Z_]+)\s*=/.exec(line)
++        if (!m || !(m[2] in values)) return line
++        if (done.has(m[2])) return null // a duplicate line would win later; drop it
++        done.add(m[2])
++        return `${m[1] ?? ""}${m[2]}=${values[m[2]]}`
++    })
++    const result = out.filter((l) => l !== null)
++    const missing = Object.keys(values).filter((k) => !done.has(k))
++    if (missing.length) {
++        while (result.length && result.at(-1) === "") result.pop()
++        result.push(...missing.map((k) => `${k}=${values[k]}`), "")
++    }
++    return result.join(eol)
++}
++
++// ---- getting the keys ----------------------------------------------------------------------
++
++function readClipboard() {
++    const tries =
++        process.platform === "win32"
++            ? [["powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"]]]
++            : process.platform === "darwin"
++              ? [["pbpaste", []]]
++              : [["wl-paste", []], ["xclip", ["-selection", "clipboard", "-o"]], ["xsel", ["--clipboard", "--output"]]]
++    for (const [cmd, args] of tries) {
++        try {
++            return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
++        } catch {
++            /* next */
++        }
++    }
++    throw new Error("Couldn't read the clipboard. Paste the block instead (run without --clipboard).")
++}
++
++async function readPaste() {
++    console.log("Learner Lab -> AWS Details -> AWS CLI: Show. Copy the whole block and paste it here:")
++    const rl = createInterface({ input: process.stdin, terminal: false })
++    let text = ""
++    for await (const line of rl) {
++        text += `${line}\n`
++        const found = parseCredentialText(text)
++        if (isComplete(found)) {
++            rl.close()
++            return text
++        }
++        if (!line.trim() && text.trim()) break // a blank line after something: done
++    }
++    return text
++}
++
++/** The keys in ../.env itself (what this script writes); a leftover shell variable mustn't hide them. */
++function fromEnvFile() {
++    const file = existsSync(ROOT_ENV) ? parseEnv(readText(ROOT_ENV).text) : {}
++    const pick = (name) => file[name] || process.env[name] || ""
++    return {
++        accessKeyId: pick("AWS_ACCESS_KEY_ID"),
++        secretAccessKey: pick("AWS_SECRET_ACCESS_KEY"),
++        sessionToken: pick("AWS_SESSION_TOKEN"),
++    }
++}
++
++// ---- talking to the services --------------------------------------------------------------
++
++async function http(method, url, { token, body, timeoutMs = 20_000 } = {}) {
++    const headers = { accept: "application/json" }
++    if (token) headers.authorization = `Bearer ${token}`
++    if (body) headers["content-type"] = "application/json"
++    const res = await fetch(url, {
++        method,
++        headers,
++        body: body ? JSON.stringify(body) : undefined,
++        signal: AbortSignal.timeout(timeoutMs),
++    })
++    const json = await res.json().catch(() => null)
++    return { status: res.status, body: json }
++}
++
++async function wake(base) {
++    const started = Date.now()
++    let said = false
++    while (Date.now() - started < WAKE_TIMEOUT_MS) {
++        try {
++            const res = await http("GET", `${base}/health`, { timeoutMs: 30_000 })
++            if (res.status === 200) return true
++        } catch {
++            /* still asleep or unreachable */
++        }
++        if (!said) {
++            console.log(`  ${base}: waking up (Render's free tier can take a minute)…`)
++            said = true
++        }
++        await new Promise((r) => setTimeout(r, 3000))
++    }
++    return false
++}
++
++function explainStatus(status, body) {
++    if (status === 401) return "ADMIN_TOKEN doesn't match the one this service has (Render env group sketchmon-shared)."
++    if (status === 404) return "No admin route: ADMIN_TOKEN isn't set on this service, or it runs a deploy from before this feature."
++    if (status === 409) return "AWS is off on this service (no S3_BUCKET / DDB_* tables), nothing to rotate."
++    return [body?.error, body?.hint].filter(Boolean).join(" ") || `HTTP ${status}`
++}
++
++const label = (body, base) => (body?.service ? `${body.service.padEnd(4)} ${base}` : base)
++
++async function push(base, token, creds) {
++    if (!(await wake(base))) return { ok: false, line: `FAIL ${base}: no answer on /health after ${WAKE_TIMEOUT_MS / 1000} s.` }
++    try {
++        const { status, body } = await http("POST", `${base}/admin/aws-credentials`, { token, body: creds, timeoutMs: 30_000 })
++        if (status === 200) {
++            const extra = body.account ? `, account ${body.account}` : ""
++            return { ok: true, line: `OK   ${label(body, base)}: now using ${body.accessKeyId}${extra}` }
++        }
++        return { ok: false, line: `FAIL ${base}: ${explainStatus(status, body)}` }
++    } catch (err) {
++        return { ok: false, line: `FAIL ${base}: ${err.message}` }
++    }
++}
++
++async function status(base, token, localKeyId) {
++    try {
++        const { status: code, body } = await http("GET", `${base}/admin/aws-credentials`, { token, timeoutMs: 60_000 })
++        if (code !== 200) return { ok: false, line: `FAIL ${base}: ${explainStatus(code, body)}` }
++        const same = localKeyId && body.fingerprint === keyFingerprint(localKeyId)
++        const when = body.updatedAt ? `sent ${new Date(body.updatedAt).toLocaleString()}` : "from its Render env vars"
++        const match = !localKeyId ? "" : same ? " = your .env" : "  <- NOT your .env keys (restarted? run aws:keys again)"
++        return { ok: true, same, body, line: `     ${label(body, base)}: ${body.accessKeyId} (${when})${match}` }
++    } catch (err) {
++        return { ok: false, line: `FAIL ${base}: ${err.message}` }
++    }
++}
++
++// ---- main ---------------------------------------------------------------------------------
++
++function parseArgs(argv) {
++    const args = { every: WATCH_EVERY_S, urls: [], file: null, clipboard: false, fromEnv: false, status: false, watch: false, envFile: true }
++    for (let i = 0; i < argv.length; i++) {
++        const a = argv[i]
++        if (a === "--url") args.urls.push(argv[++i])
++        else if (a === "--file") args.file = argv[++i]
++        else if (a === "--clipboard") args.clipboard = true
++        else if (a === "--from-env") args.fromEnv = true
++        else if (a === "--status") args.status = true
++        else if (a === "--watch") args.watch = true
++        else if (a === "--every") args.every = Math.max(10, Number(argv[++i]) || WATCH_EVERY_S)
++        else if (a === "--no-env-file") args.envFile = false
++        else if (a === "-h" || a === "--help") args.help = true
++        else throw new Error(`Unknown option ${a} (try --help).`)
++    }
++    return args
++}
++
++function fail(message) {
++    console.error(`error: ${message}`)
++    process.exit(1)
++}
++
++async function main() {
++    let args
++    try {
++        args = parseArgs(process.argv.slice(2))
++    } catch (err) {
++        fail(err.message)
++    }
++    if (args.help) {
++        console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 26).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"))
++        return
++    }
++
++    const token = (process.env.ADMIN_TOKEN ?? "").trim()
++    const urls = (args.urls.length ? args.urls : (process.env.ADMIN_URLS ?? "").split(","))
++        .map((u) => u?.trim().replace(/\/+$/, ""))
++        .filter(Boolean)
++    if (!token) fail("ADMIN_TOKEN is not set. Put the same value as in the Render env group in .env (repo root).")
++    if (!urls.length) fail("No services to update. Set ADMIN_URLS=https://<game>.onrender.com,https://<api>.onrender.com in .env, or pass --url.")
++
++    if (args.status && !args.watch) {
++        const localKey = fromEnvFile().accessKeyId
++        console.log(`Local .env: ${localKey ? maskKey(localKey) : "(no AWS_ACCESS_KEY_ID)"}`)
++        const results = await Promise.all(urls.map((u) => status(u, token, localKey)))
++        results.forEach((r) => console.log(r.line))
++        process.exit(results.every((r) => r.ok) ? 0 : 1)
++    }
++
++    // 1. the keys
++    let creds
++    try {
++        const needInput = !args.fromEnv && !(args.watch && !args.file && !args.clipboard)
++        const raw = !needInput ? null : args.file ? readFileSync(args.file, "utf8") : args.clipboard ? readClipboard() : await readPaste()
++        creds = parseCredentials(raw === null ? fromEnvFile() : { sessionToken: "", ...parseCredentialText(raw) })
++    } catch (err) {
++        fail(`${err.message}${err.hint ? `\n       ${err.hint}` : ""}`)
++    }
++    console.log(`Keys: ${maskKey(creds.accessKeyId)}${creds.sessionToken ? " + session token" : ""}`)
++
++    // 2. local .env
++    if (args.envFile && !args.fromEnv && !(args.watch && !args.file && !args.clipboard)) {
++        if (existsSync(ROOT_ENV)) {
++            const { text, encoding } = readText(ROOT_ENV)
++            writeText(ROOT_ENV, updateEnvText(text, creds), encoding)
++            console.log(`Updated ${ROOT_ENV} (restart local servers to pick it up).`)
++        } else {
++            console.log(`No ${ROOT_ENV}; skipped (copy .env.example to .env to keep local dev in sync).`)
++        }
++    }
++
++    // 3. the running services
++    const results = await Promise.all(urls.map((u) => push(u, token, creds)))
++    results.forEach((r) => console.log(r.line))
++    if (!args.watch) {
++        if (results.every((r) => r.ok)) console.log("Done. No redeploy needed. A deploy or restart reverts to the Render env vars: run this again then.")
++        process.exit(results.every((r) => r.ok) ? 0 : 1)
++    }
++
++    // 4. --watch: every few minutes, check each service still has these keys; resend if not.
++    console.log(`Watching every ${args.every} s (Ctrl+C to stop). This also keeps the free tier awake.`)
++    for (;;) {
++        await new Promise((r) => setTimeout(r, args.every * 1000))
++        for (const base of urls) {
++            const s = await status(base, token, creds.accessKeyId)
++            const stamp = new Date().toLocaleTimeString()
++            if (s.ok && s.same) continue
++            console.log(`[${stamp}] ${s.line.trim()}`)
++            const r = await push(base, token, creds)
++            console.log(`[${stamp}] ${r.line}`)
++        }
++    }
++}
++
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
++    main().catch((err) => fail(err?.message ?? String(err)))
++}
+diff --git a/db/src/app.js b/db/src/app.js
+index bda7edc..64247f5 100644
+--- a/db/src/app.js
++++ b/db/src/app.js
+@@ -4,10 +4,11 @@ import cors from "cors"
+ import express from "express"
+ import { explainAwsError } from "./awsErrors.js"
+ import { HttpError } from "./errors.js"
++import { adminRoutes } from "./routes/admin.js"
+ import { authRoutes } from "./routes/auth.js"
+ import { galleryRoutes } from "./routes/gallery.js"
+ 
+-export function createApp({ config, userRepository, galleryRepository, imageUrls, logger = console }) {
++export function createApp({ config, userRepository, galleryRepository, imageUrls, awsRuntime = null, logger = console }) {
+     const app = express()
+     app.disable("x-powered-by")
+     // Bearer tokens, no cookies: any origin is safe (Capacitor is https://localhost, Electron file://).
+@@ -17,6 +18,7 @@ export function createApp({ config, userRepository, galleryRepository, imageUrls
+     app.get("/health", (_req, res) => res.json({ ok: true }))
+     app.use("/api", authRoutes({ config, userRepository }))
+     app.use("/api/gallery", galleryRoutes({ config, galleryRepository, imageUrls }))
++    if (config.adminToken) app.use("/admin", adminRoutes({ config, awsRuntime, logger }))
+ 
+     app.use((_req, _res, next) => next(new HttpError(404, "Not found.")))
+ 
+diff --git a/db/src/awsClients.js b/db/src/awsClients.js
+new file mode 100644
+index 0000000..da241a7
+--- /dev/null
++++ b/db/src/awsClients.js
+@@ -0,0 +1,29 @@
++// The AWS SDK side of awsCredentials.js: builds the clients for a set of keys and checks them.
++
++import { DynamoDBClient } from "@aws-sdk/client-dynamodb"
++import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb"
++import { S3Client } from "@aws-sdk/client-s3"
++
++/** creds = null: the SDK's default chain (AWS_ACCESS_KEY_ID etc. from the environment). */
++export function awsClientBuilder(config) {
++    return (creds) => {
++        const options = { region: config.awsRegion }
++        if (creds) {
++            options.credentials = {
++                accessKeyId: creds.accessKeyId,
++                secretAccessKey: creds.secretAccessKey,
++                ...(creds.sessionToken ? { sessionToken: creds.sessionToken } : {}),
++            }
++        }
++        const dynamo = new DynamoDBClient(options)
++        const doc = DynamoDBDocumentClient.from(dynamo, { marshallOptions: { removeUndefinedValues: true } })
++        return { doc, s3: new S3Client(options) }
++    }
++}
++
++/** The same call login makes (GetItem on the users table), with a key no user can have. */
++export function awsClientVerifier(config) {
++    return async ({ doc }) => {
++        await doc.send(new GetCommand({ TableName: config.usersTable, Key: { username: "__credential_check__" } }))
++    }
++}
+diff --git a/db/src/awsCredentials.js b/db/src/awsCredentials.js
+new file mode 100644
+index 0000000..a5d4f68
+--- /dev/null
++++ b/db/src/awsCredentials.js
+@@ -0,0 +1,116 @@
++// Swap the AWS keys of the running REST API, without a redeploy (POST /admin/aws-credentials).
++//
++// AWS Academy Learner Lab keys expire with each lab session (~4 h). Changing them in the Render
++// env group redeploys every linked service, so scripts/rotate-aws-keys.js sends the fresh keys to
++// the running services instead. Here:
++//   1. parseCredentials checks the request body;
++//   2. rotate() builds new clients with those keys and proves they work (a GetItem on the users
++//      table, the same call login makes); if that fails nothing changes;
++//   3. the new clients replace the old ones. Repositories hold `runtime.doc`, which always forwards
++//      to the current client, and the image signer asks `runtime.s3()` each time.
++//
++// The keys live in memory only: a restart (deploy, or the free tier waking up) goes back to the
++// keys in the environment. status() reports `source` so the script can notice and resend them.
++// No AWS SDK import here, so the tests run without it (the SDK side is in awsClients.js).
++
++import { createHash } from "node:crypto"
++import { explainAwsError } from "./awsErrors.js"
++
++const KEY_ID = /^[A-Z0-9]{16,128}$/
++const MAX_SECRET = 128
++const MAX_SESSION_TOKEN = 4096
++
++export class CredentialError extends Error {
++    name = "CredentialError"
++    /** @param {string} message @param {string} [hint] */
++    constructor(message, hint = "") {
++        super(message)
++        this.hint = hint
++    }
++}
++
++export const maskKey = (id) => (id ? `${id.slice(0, 4)}…${id.slice(-4)}` : "")
++
++/** Lets the rotation script compare keys without either side printing them. */
++export const keyFingerprint = (id) => (id ? createHash("sha256").update(id).digest("hex").slice(0, 12) : "")
++
++/** Body: { accessKeyId, secretAccessKey, sessionToken? }. Throws CredentialError. */
++export function parseCredentials(body) {
++    if (!body || typeof body !== "object" || Array.isArray(body)) throw new CredentialError("Body must be a JSON object.")
++    let { accessKeyId, secretAccessKey, sessionToken = "" } = body
++    sessionToken ??= ""
++    if (![accessKeyId, secretAccessKey, sessionToken].every((v) => typeof v === "string")) {
++        throw new CredentialError("accessKeyId and secretAccessKey are required strings; sessionToken is a string.")
++    }
++    accessKeyId = accessKeyId.trim()
++    secretAccessKey = secretAccessKey.trim()
++    sessionToken = sessionToken.trim()
++    if (!KEY_ID.test(accessKeyId)) throw new CredentialError("accessKeyId doesn't look like an AWS access key id.")
++    if (!secretAccessKey || secretAccessKey.length > MAX_SECRET || /\s/.test(secretAccessKey)) {
++        throw new CredentialError("secretAccessKey is empty, too long or contains spaces.")
++    }
++    if (sessionToken.length > MAX_SESSION_TOKEN) throw new CredentialError("sessionToken is too long.")
++    if (accessKeyId.startsWith("ASIA") && !sessionToken) {
++        throw new CredentialError(
++            "Temporary keys (ASIA...) need their sessionToken.",
++            "Copy all three lines from Learner Lab: AWS Details -> AWS CLI: Show.",
++        )
++    }
++    return { accessKeyId, secretAccessKey, sessionToken }
++}
++
++/**
++ * @param {{
++ *   config: { awsRegion: string },
++ *   buildClients: (creds: object | null) => { doc: { send: Function }, s3: object },
++ *   verify: (clients: object) => Promise<void>,
++ *   initialKeyId?: string,
++ *   now?: () => number,
++ * }} deps  buildClients(null) = the keys from the environment
++ */
++export function createAwsRuntime({ config, buildClients, verify, initialKeyId = "", now = Date.now }) {
++    let clients = buildClients(null)
++    let keyId = initialKeyId
++    let source = "env"
++    let updatedAt = null
++    let pending = Promise.resolve()
++
++    async function rotateNow(creds) {
++        const next = buildClients(creds)
++        try {
++            await verify(next)
++        } catch (err) {
++            throw new CredentialError(`AWS rejected these keys (${err?.name ?? "Error"}).`, explainAwsError(err) ?? "")
++        }
++        clients = next
++        keyId = creds.accessKeyId
++        source = "admin"
++        updatedAt = now()
++        return status()
++    }
++
++    function status() {
++        return {
++            service: "api",
++            source,
++            accessKeyId: maskKey(keyId),
++            fingerprint: keyFingerprint(keyId),
++            updatedAt,
++            region: config.awsRegion,
++        }
++    }
++
++    return {
++        /** Repositories hold this; it always uses the current DynamoDB document client. */
++        doc: { send: (command, ...rest) => clients.doc.send(command, ...rest) },
++        /** The image signer calls this for every URL. */
++        s3: () => clients.s3,
++        status,
++        /** Two rotations at once run one after the other. */
++        rotate(creds) {
++            const run = pending.then(() => rotateNow(creds))
++            pending = run.catch(() => undefined)
++            return run
++        },
++    }
++}
+diff --git a/db/src/config.js b/db/src/config.js
+index c50ef7a..ec36fe0 100644
+--- a/db/src/config.js
++++ b/db/src/config.js
+@@ -15,6 +15,12 @@ const schema = z.object({
+     DDB_MATCHES_TABLE: z.string().trim().min(1).default("sketchmon-matches"),
+     S3_BUCKET: z.string().trim().optional(),
+     IMAGE_URL_TTL_S: z.coerce.number().int().positive().default(3600),
++    // Guards /admin/aws-credentials (swap the AWS keys without a redeploy). Unset = no admin routes.
++    ADMIN_TOKEN: z
++        .string()
++        .trim()
++        .optional()
++        .refine((v) => !v || v.length >= 32, "ADMIN_TOKEN must be at least 32 characters (it guards the AWS keys)"),
+ })
+ 
+ export class ConfigError extends Error {
+@@ -41,5 +47,6 @@ export function loadConfig(env = process.env) {
+         matchesTable: e.DDB_MATCHES_TABLE,
+         s3Bucket: e.S3_BUCKET || null,
+         imageUrlExpiresIn: e.IMAGE_URL_TTL_S,
++        adminToken: e.ADMIN_TOKEN || null,
+     }
+ }
+diff --git a/db/src/routes/admin.js b/db/src/routes/admin.js
+new file mode 100644
+index 0000000..2ddd6c8
+--- /dev/null
++++ b/db/src/routes/admin.js
+@@ -0,0 +1,41 @@
++// GET  /admin/aws-credentials  -> which AWS keys are in use (masked)
++// POST /admin/aws-credentials  -> swap them without a redeploy (see ../awsCredentials.js)
++// Only mounted when ADMIN_TOKEN is set; needs "Authorization: Bearer <ADMIN_TOKEN>".
++
++import { createHash, timingSafeEqual } from "node:crypto"
++import { Router } from "express"
++import { CredentialError, parseCredentials } from "../awsCredentials.js"
++import { HttpError } from "../errors.js"
++
++const digest = (s) => createHash("sha256").update(s).digest()
++
++export function adminRoutes({ config, awsRuntime, logger = console }) {
++    const router = Router()
++    const expected = digest(config.adminToken)
++
++    router.use("/aws-credentials", (req, res, next) => {
++        const header = req.get("authorization") ?? ""
++        const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
++        // Hash both sides so timingSafeEqual gets equal lengths and leaks nothing about the token.
++        if (!timingSafeEqual(digest(token), expected)) return next(new HttpError(401, "Wrong or missing admin token."))
++        if (!awsRuntime) return next(new HttpError(409, "AWS is off on this server."))
++        next()
++    })
++
++    router.get("/aws-credentials", (_req, res) => res.json(awsRuntime.status()))
++
++    router.post("/aws-credentials", async (req, res) => {
++        try {
++            const creds = parseCredentials(req.body)
++            const result = await awsRuntime.rotate(creds)
++            logger.log?.(`AWS keys rotated through /admin: now ${result.accessKeyId}`)
++            res.json(result)
++        } catch (err) {
++            if (!(err instanceof CredentialError)) throw err
++            logger.warn?.(`AWS key rotation refused: ${err.message} ${err.hint}`)
++            res.status(400).json({ error: err.message, hint: err.hint })
++        }
++    })
++
++    return router
++}
+diff --git a/db/src/storage/imageUrls.js b/db/src/storage/imageUrls.js
+index 2aa043f..fef955a 100644
+--- a/db/src/storage/imageUrls.js
++++ b/db/src/storage/imageUrls.js
+@@ -3,13 +3,17 @@
+ import { GetObjectCommand } from "@aws-sdk/client-s3"
+ import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
+ 
+-/** @param {{ client: import("@aws-sdk/client-s3").S3Client, bucket: string | null, expiresIn: number }} deps */
+-export function createImageUrlSigner({ client, bucket, expiresIn }) {
++/**
++ * @param {{ client?: import("@aws-sdk/client-s3").S3Client, getClient?: () => import("@aws-sdk/client-s3").S3Client,
++ *           bucket: string | null, expiresIn: number }} deps
++ *   getClient: asked on every call, so rotated AWS keys apply at once (see ../awsCredentials.js).
++ */
++export function createImageUrlSigner({ client, getClient = () => client, bucket, expiresIn }) {
+     return {
+         /** @returns {Promise<string | null>} null when there is no bucket or no key */
+         async sign(imageKey) {
+             if (!bucket || !imageKey) return null
+-            return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: imageKey }), { expiresIn })
++            return getSignedUrl(getClient(), new GetObjectCommand({ Bucket: bucket, Key: imageKey }), { expiresIn })
+         },
+     }
+ }
+diff --git a/db/test/admin.test.js b/db/test/admin.test.js
+new file mode 100644
+index 0000000..37af921
+--- /dev/null
++++ b/db/test/admin.test.js
+@@ -0,0 +1,105 @@
++import assert from "node:assert/strict"
++import { after, before, describe, test } from "node:test"
++import { createApp } from "../src/app.js"
++import { createAwsRuntime, keyFingerprint } from "../src/awsCredentials.js"
++import { createMemoryGalleryRepository } from "../src/repositories/memoryGalleryRepository.js"
++import { createMemoryUserRepository } from "../src/repositories/memoryUserRepository.js"
++import { config as baseConfig, fakeSigner } from "./helpers.js"
++
++const ADMIN = "a".repeat(48)
++const NEW = { accessKeyId: "ASIANEWKEY0000001234", secretAccessKey: "s".repeat(40), sessionToken: "t".repeat(900) }
++
++async function start({ adminToken = ADMIN, awsRuntime } = {}) {
++    const quiet = { error() {}, warn() {}, log() {} }
++    const app = createApp({
++        config: { ...baseConfig, adminToken },
++        userRepository: createMemoryUserRepository(),
++        galleryRepository: createMemoryGalleryRepository(),
++        imageUrls: fakeSigner,
++        awsRuntime,
++        logger: quiet,
++    })
++    const server = await new Promise((resolve) => {
++        const s = app.listen(0, () => resolve(s))
++    })
++    const url = `http://127.0.0.1:${server.address().port}`
++    const request = async (method, path, { body, token = ADMIN } = {}) => {
++        const headers = { "content-type": "application/json" }
++        if (token !== null) headers.authorization = `Bearer ${token}`
++        const res = await fetch(url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
++        return { status: res.status, body: await res.json().catch(() => null) }
++    }
++    return { request, close: () => new Promise((r) => server.close(r)) }
++}
++
++const runtime = (verify = async () => {}) =>
++    createAwsRuntime({
++        config: baseConfig,
++        buildClients: (c) => ({ doc: { send: async () => ({}) }, s3: c?.accessKeyId ?? "env" }),
++        verify,
++        initialKeyId: "ASIAOLDKEY0000005678",
++    })
++
++describe("/admin/aws-credentials", () => {
++    let api
++    let rt
++    before(async () => {
++        rt = runtime()
++        api = await start({ awsRuntime: rt })
++    })
++    after(() => api.close())
++
++    test("needs the admin token", async () => {
++        for (const token of [null, "", "wrong", `${ADMIN}x`]) {
++            assert.equal((await api.request("POST", "/admin/aws-credentials", { body: NEW, token })).status, 401)
++        }
++        assert.equal(rt.status().source, "env")
++    })
++
++    test("GET shows the keys in use, masked", async () => {
++        const res = await api.request("GET", "/admin/aws-credentials")
++        assert.equal(res.status, 200)
++        assert.equal(res.body.accessKeyId, "ASIA…5678")
++        assert.equal(res.body.source, "env")
++    })
++
++    test("POST swaps the keys", async () => {
++        const res = await api.request("POST", "/admin/aws-credentials", { body: NEW })
++        assert.equal(res.status, 200)
++        assert.equal(res.body.source, "admin")
++        assert.equal(res.body.fingerprint, keyFingerprint(NEW.accessKeyId))
++        assert.equal(rt.s3(), NEW.accessKeyId)
++    })
++
++    test("a malformed body is a 400 with the reason", async () => {
++        const res = await api.request("POST", "/admin/aws-credentials", { body: { ...NEW, sessionToken: "" } })
++        assert.equal(res.status, 400)
++        assert.match(res.body.error, /sessionToken/)
++    })
++})
++
++describe("/admin/aws-credentials edge cases", () => {
++    test("not mounted without ADMIN_TOKEN", async () => {
++        const api = await start({ adminToken: null, awsRuntime: runtime() })
++        assert.equal((await api.request("GET", "/admin/aws-credentials")).status, 404)
++        await api.close()
++    })
++
++    test("keys AWS rejects are a 400 with a hint, and change nothing", async () => {
++        const rt = runtime(async () => {
++            throw Object.assign(new Error("The security token included in the request is invalid."), { name: "UnrecognizedClientException" })
++        })
++        const api = await start({ awsRuntime: rt })
++        const res = await api.request("POST", "/admin/aws-credentials", { body: NEW })
++        assert.equal(res.status, 400)
++        assert.match(res.body.hint, /recognise/)
++        assert.equal(rt.status().source, "env")
++        await api.close()
++    })
++
++    test("409 when the server has no AWS runtime", async () => {
++        const api = await start({ awsRuntime: null })
++        assert.equal((await api.request("GET", "/admin/aws-credentials")).status, 409)
++        await api.close()
++    })
++})
+diff --git a/db/test/awsCredentials.test.js b/db/test/awsCredentials.test.js
+new file mode 100644
+index 0000000..b8a36f8
+--- /dev/null
++++ b/db/test/awsCredentials.test.js
+@@ -0,0 +1,106 @@
++import assert from "node:assert/strict"
++import { describe, test } from "node:test"
++import { CredentialError, createAwsRuntime, keyFingerprint, maskKey, parseCredentials } from "../src/awsCredentials.js"
++
++const NEW = { accessKeyId: "ASIANEWKEY0000001234", secretAccessKey: "s".repeat(40), sessionToken: "t".repeat(900) }
++
++function runtime({ fail = null } = {}) {
++    const built = []
++    const rt = createAwsRuntime({
++        config: { awsRegion: "us-west-2" },
++        buildClients: (creds) => {
++            const id = creds?.accessKeyId ?? "env"
++            built.push(id)
++            return { doc: { send: async (cmd) => ({ by: id, cmd }) }, s3: `s3:${id}` }
++        },
++        verify: async () => {
++            if (fail) throw fail
++        },
++        initialKeyId: "ASIAOLDKEY0000005678",
++        now: () => 1234,
++    })
++    return { rt, built }
++}
++
++describe("parseCredentials", () => {
++    test("accepts lab keys and trims them", () => {
++        assert.deepEqual(parseCredentials({ ...NEW, accessKeyId: ` ${NEW.accessKeyId} ` }), NEW)
++        assert.equal(parseCredentials({ accessKeyId: "AKIAPERMANENT0001234", secretAccessKey: "x" }).sessionToken, "")
++        assert.equal(parseCredentials({ accessKeyId: "AKIAPERMANENT0001234", secretAccessKey: "x", sessionToken: null }).sessionToken, "")
++    })
++
++    for (const [name, body] of [
++        ["null", null],
++        ["array", []],
++        ["empty", {}],
++        ["lowercase id", { ...NEW, accessKeyId: "asia-nope" }],
++        ["empty secret", { ...NEW, secretAccessKey: "" }],
++        ["secret with space", { ...NEW, secretAccessKey: "a b" }],
++        ["ASIA without token", { ...NEW, sessionToken: "" }],
++        ["huge token", { ...NEW, sessionToken: "x".repeat(5000) }],
++        ["number id", { ...NEW, accessKeyId: 5 }],
++    ]) {
++        test(`rejects ${name}`, () => assert.throws(() => parseCredentials(body), CredentialError))
++    }
++
++    test("mask and fingerprint never show the whole key", () => {
++        assert.equal(maskKey(NEW.accessKeyId), "ASIA…1234")
++        assert.match(keyFingerprint(NEW.accessKeyId), /^[0-9a-f]{12}$/)
++        assert.equal(keyFingerprint(""), "")
++    })
++})
++
++describe("createAwsRuntime", () => {
++    test("starts on the environment's keys", async () => {
++        const { rt, built } = runtime()
++        assert.deepEqual(built, ["env"])
++        assert.equal((await rt.doc.send("Get")).by, "env")
++        assert.equal(rt.s3(), "s3:env")
++        assert.deepEqual(rt.status(), {
++            service: "api",
++            source: "env",
++            accessKeyId: "ASIA…5678",
++            fingerprint: keyFingerprint("ASIAOLDKEY0000005678"),
++            updatedAt: null,
++            region: "us-west-2",
++        })
++    })
++
++    test("rotate swaps the clients the repositories and the signer use", async () => {
++        const { rt } = runtime()
++        const doc = rt.doc // what the repositories captured at startup
++        const status = await rt.rotate(NEW)
++        assert.equal((await doc.send("Get")).by, NEW.accessKeyId)
++        assert.equal(rt.s3(), `s3:${NEW.accessKeyId}`)
++        assert.equal(status.source, "admin")
++        assert.equal(status.fingerprint, keyFingerprint(NEW.accessKeyId))
++        assert.equal(status.updatedAt, 1234)
++        assert.ok(!JSON.stringify(status).includes(NEW.secretAccessKey))
++    })
++
++    test("keys AWS rejects change nothing and come back with a hint", async () => {
++        const err = Object.assign(new Error("The security token included in the request is expired"), { name: "ExpiredTokenException" })
++        const { rt } = runtime({ fail: err })
++        await assert.rejects(rt.rotate(NEW), (e) => {
++            assert.ok(e instanceof CredentialError)
++            assert.match(e.hint, /expired/)
++            return true
++        })
++        assert.equal(rt.status().source, "env")
++        assert.equal(rt.s3(), "s3:env")
++    })
++
++    test("a failed rotation doesn't block the next one", async () => {
++        let fail = true
++        const rt = createAwsRuntime({
++            config: { awsRegion: "us-west-2" },
++            buildClients: (c) => ({ doc: { send: async () => c?.accessKeyId }, s3: c?.accessKeyId }),
++            verify: async () => {
++                if (fail) throw new Error("InvalidClientTokenId")
++            },
++        })
++        await assert.rejects(rt.rotate(NEW))
++        fail = false
++        assert.equal((await rt.rotate(NEW)).source, "admin")
++    })
++})
+diff --git a/db/test/rotateAwsKeys.test.js b/db/test/rotateAwsKeys.test.js
+new file mode 100644
+index 0000000..81e542b
+--- /dev/null
++++ b/db/test/rotateAwsKeys.test.js
+@@ -0,0 +1,72 @@
++import assert from "node:assert/strict"
++import { describe, test } from "node:test"
++import { isComplete, parseCredentialText, updateEnvText } from "../scripts/rotate-aws-keys.js"
++
++const ID = "ASIAEXAMPLE000001234"
++const SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
++const TOKEN = "IQoJb3JpZ2luX2VjEXAMPLE+/abc=="
++const creds = { accessKeyId: ID, secretAccessKey: SECRET, sessionToken: TOKEN }
++
++describe("parseCredentialText", () => {
++    test("the Learner Lab 'AWS CLI' block", () => {
++        const text = `[default]\naws_access_key_id=${ID}\naws_secret_access_key=${SECRET}\naws_session_token=${TOKEN}\n`
++        assert.deepEqual(parseCredentialText(text), creds)
++    })
++
++    test(".env, PowerShell, bash and cmd lines, with CRLF and spaces", () => {
++        for (const text of [
++            `AWS_ACCESS_KEY_ID=${ID}\r\nAWS_SECRET_ACCESS_KEY=${SECRET}\r\nAWS_SESSION_TOKEN=${TOKEN}\r\n`,
++            `$Env:AWS_ACCESS_KEY_ID="${ID}"\n$Env:AWS_SECRET_ACCESS_KEY="${SECRET}"\n$Env:AWS_SESSION_TOKEN="${TOKEN}"`,
++            `export AWS_ACCESS_KEY_ID='${ID}'\nexport AWS_SECRET_ACCESS_KEY='${SECRET}'\nexport AWS_SESSION_TOKEN='${TOKEN}'`,
++            `set AWS_ACCESS_KEY_ID=${ID}\nset AWS_SECRET_ACCESS_KEY=${SECRET}\nset AWS_SESSION_TOKEN=${TOKEN}`,
++            `aws_access_key_id = ${ID}\naws_secret_access_key = ${SECRET}\naws_session_token = ${TOKEN}`,
++        ]) {
++            assert.deepEqual(parseCredentialText(text), creds, text)
++        }
++    })
++
++    test("isComplete waits for the token of temporary keys", () => {
++        assert.equal(isComplete({ accessKeyId: ID, secretAccessKey: SECRET }), false)
++        assert.equal(isComplete(creds), true)
++        assert.equal(isComplete({ accessKeyId: "AKIAPERMANENT0001234", secretAccessKey: SECRET }), true)
++        assert.equal(isComplete({}), false)
++    })
++})
++
++describe("updateEnvText", () => {
++    test("replaces the 3 lines in place and keeps everything else, CRLF included", () => {
++        const before = [
++            "# comment",
++            "JWT_SECRET=keep",
++            "AWS_REGION=us-west-2",
++            "AWS_ACCESS_KEY_ID=ASIAOLD",
++            "AWS_SECRET_ACCESS_KEY=old",
++            "AWS_SESSION_TOKEN=oldtok",
++            "S3_BUCKET=b",
++            "",
++        ].join("\r\n")
++        const after = updateEnvText(before, creds)
++        assert.equal(
++            after,
++            [
++                "# comment",
++                "JWT_SECRET=keep",
++                "AWS_REGION=us-west-2",
++                `AWS_ACCESS_KEY_ID=${ID}`,
++                `AWS_SECRET_ACCESS_KEY=${SECRET}`,
++                `AWS_SESSION_TOKEN=${TOKEN}`,
++                "S3_BUCKET=b",
++                "",
++            ].join("\r\n"),
++        )
++    })
++
++    test("appends missing names, keeps `export`, drops duplicates", () => {
++        const after = updateEnvText("export AWS_ACCESS_KEY_ID=x\nAWS_ACCESS_KEY_ID=dup\nJWT_SECRET=s\n\n", creds)
++        assert.equal(after, `export AWS_ACCESS_KEY_ID=${ID}\nJWT_SECRET=s\nAWS_SECRET_ACCESS_KEY=${SECRET}\nAWS_SESSION_TOKEN=${TOKEN}\n`)
++    })
++
++    test("an empty file gets the 3 lines", () => {
++        assert.equal(updateEnvText("", creds), `AWS_ACCESS_KEY_ID=${ID}\nAWS_SECRET_ACCESS_KEY=${SECRET}\nAWS_SESSION_TOKEN=${TOKEN}\n`)
++    })
++})
+diff --git a/render.yaml b/render.yaml
+index f9af2bd..3a7e279 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -10,10 +10,14 @@ envVarGroups:
+         sync: false
+       - key: AWS_SECRET_ACCESS_KEY
+         sync: false
+-      # Learner Lab credentials expire with each lab session (~4 h): paste fresh
+-      # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN here after Start Lab.
++      # Learner Lab credentials expire with each lab session (~4 h). Editing them here redeploys
++      # both services; `npm run aws:keys` in db/ swaps them in the running services instead.
+       - key: AWS_SESSION_TOKEN
+         sync: false
++      # Turns on POST /admin/aws-credentials on both services, so `npm run aws:keys` (db/) can hand
++      # them fresh lab keys WITHOUT a redeploy. 32+ random chars; the same value in your local .env.
++      - key: ADMIN_TOKEN
++        sync: false
+       - key: AWS_REGION
+         value: us-west-2
+       - key: DDB_USERS_TABLE
+diff --git a/server/app.py b/server/app.py
+index 3500fef..7a4fb52 100644
+--- a/server/app.py
++++ b/server/app.py
+@@ -283,8 +283,10 @@ def create_app(
+     config: Config, manager: Optional[RoomManager] = None, aws_session: Any = None
+ ) -> tuple[Any, GameServer]:
+     game = GameServer(config, manager)
++    runtime = None
+     if config.aws_enabled:
+         from .aws import build_aws
++        from .aws_credentials import AwsRuntime
+ 
+         images, matches = build_aws(config, aws_session)
+         flow = game.rooms.flow
+@@ -292,6 +294,8 @@ def create_app(
+             flow.images = images  # S3: uploads + presigned URLs; /images/... then answers 404
+         if matches is not None:
+             flow.on_match_end = lambda room: matches.save_room(room, flow.now_ms())
+-    http = create_http_app(config, images=game.rooms.flow.images)
++        # Lets POST /admin/aws-credentials swap the keys of these two stores without a redeploy.
++        runtime = AwsRuntime(config, images, matches)
++    http = create_http_app(config, images=game.rooms.flow.images, aws=runtime)
+     asgi = socketio.ASGIApp(game.sio, other_asgi_app=http)
+     return asgi, game
+diff --git a/server/aws_credentials.py b/server/aws_credentials.py
+new file mode 100644
+index 0000000..0b2dcce
+--- /dev/null
++++ b/server/aws_credentials.py
+@@ -0,0 +1,195 @@
++"""Swap the AWS keys of a running server, without a redeploy (POST /admin/aws-credentials).
++
++AWS Academy Learner Lab keys expire with each lab session (~4 h). Changing them in the Render
++env group redeploys every linked service, so the rotation script (db/scripts/rotate-aws-keys.js)
++sends the fresh keys straight to the running servers instead:
++
++1. `parse_credentials` checks the shape of the request body.
++2. `AwsRuntime.check` builds new clients with those keys (in a worker thread) and proves they work
++   with STS GetCallerIdentity, which any valid key can call without extra permissions.
++3. `AwsRuntime.swap` puts the new clients into the S3 image store and the DynamoDB match store.
++   If step 2 fails nothing changes, so a bad paste never breaks a working server.
++
++The keys live in memory only. A restart (a deploy, or Render's free tier waking up after
++sleeping) goes back to the keys in the environment; `status()` reports `source` so the script
++can notice and send them again.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import re
++import time
++from dataclasses import dataclass, field
++from typing import Any, Callable, Optional
++
++from .config import Config
++
++_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
++MAX_SECRET = 128
++MAX_SESSION_TOKEN = 4096
++
++
++class CredentialError(Exception):
++    """The keys in the request are malformed, or AWS rejected them. `hint` says what to do."""
++
++    def __init__(self, message: str, hint: str = "") -> None:
++        super().__init__(message)
++        self.hint = hint
++
++
++@dataclass(frozen=True)
++class AwsCredentials:
++    access_key_id: str
++    secret_access_key: str = field(repr=False)
++    session_token: str = field(default="", repr=False)
++
++    def masked(self) -> str:
++        return masked_key(self.access_key_id)
++
++
++def masked_key(key_id: str) -> str:
++    return f"{key_id[:4]}…{key_id[-4:]}" if key_id else ""
++
++
++def key_fingerprint(key_id: str) -> str:
++    """Lets the rotation script compare keys without either side printing them."""
++    return hashlib.sha256(key_id.encode()).hexdigest()[:12] if key_id else ""
++
++
++def parse_credentials(body: Any) -> AwsCredentials:
++    """Body: {"accessKeyId", "secretAccessKey", "sessionToken"?}. Raises CredentialError."""
++    if not isinstance(body, dict):
++        raise CredentialError("Body must be a JSON object.")
++    key_id, secret, token = (body.get(k) for k in ("accessKeyId", "secretAccessKey", "sessionToken"))
++    token = "" if token is None else token
++    if not all(isinstance(v, str) for v in (key_id, secret, token)):
++        raise CredentialError("accessKeyId and secretAccessKey are required strings; sessionToken is a string.")
++    key_id, secret, token = key_id.strip(), secret.strip(), token.strip()
++    if not _KEY_ID.match(key_id):
++        raise CredentialError("accessKeyId doesn't look like an AWS access key id.")
++    if not 1 <= len(secret) <= MAX_SECRET or any(c.isspace() for c in secret):
++        raise CredentialError("secretAccessKey is empty, too long or contains spaces.")
++    if len(token) > MAX_SESSION_TOKEN:
++        raise CredentialError("sessionToken is too long.")
++    if key_id.startswith("ASIA") and not token:
++        raise CredentialError(
++            "Temporary keys (ASIA...) need their sessionToken.",
++            "Copy all three lines from Learner Lab: AWS Details -> AWS CLI: Show.",
++        )
++    return AwsCredentials(key_id, secret, token)
++
++
++def explain(exc: Exception) -> str:
++    """One-line hint for the AWS errors people hit with lab keys (mirrors db/src/awsErrors.js)."""
++    text = f"{type(exc).__name__} {exc}"
++    if "ExpiredToken" in text or "expired" in text.lower():
++        return "These keys already expired. Start the lab again and copy the new ones."
++    if "InvalidClientTokenId" in text or "UnrecognizedClient" in text or "InvalidAccessKeyId" in text:
++        return "AWS doesn't recognise this key. Copy all three lines again from the same lab session."
++    if "SignatureDoesNotMatch" in text:
++        return "The secret key doesn't match the key id (copy both again, no spaces or quotes)."
++    if "Could not connect" in text or "EndpointConnectionError" in text or "timed out" in text.lower():
++        return "The server can't reach AWS right now; try again in a minute."
++    return ""
++
++
++@dataclass
++class Clients:
++    s3: Any = None
++    dynamodb: Any = None
++    sts: Any = None
++
++
++ClientFactory = Callable[[Config, AwsCredentials], Clients]
++
++
++def boto3_clients(config: Config, creds: AwsCredentials) -> Clients:
++    """The real factory: one boto3 session with these keys, and the clients this server uses."""
++    import boto3
++    from botocore.config import Config as BotoConfig
++
++    session = boto3.session.Session(
++        region_name=config.aws_region,
++        aws_access_key_id=creds.access_key_id,
++        aws_secret_access_key=creds.secret_access_key,
++        aws_session_token=creds.session_token or None,
++    )
++    timeouts = BotoConfig(connect_timeout=5, read_timeout=10, retries={"max_attempts": 2})
++    s3 = None
++    if config.s3_bucket:
++        s3 = session.client(
++            "s3",
++            region_name=config.aws_region,
++            config=timeouts.merge(BotoConfig(signature_version="s3v4", s3={"addressing_style": "virtual"})),
++        )
++    dynamodb = None
++    if config.creatures_table and config.matches_table:
++        dynamodb = session.client("dynamodb", region_name=config.aws_region, config=timeouts)
++    sts = session.client("sts", region_name=config.aws_region, config=timeouts)
++    return Clients(s3=s3, dynamodb=dynamodb, sts=sts)
++
++
++class AwsRuntime:
++    """Holds the stores that talk to AWS and swaps their clients when new keys arrive."""
++
++    def __init__(
++        self,
++        config: Config,
++        images: Any = None,
++        matches: Any = None,
++        factory: ClientFactory = boto3_clients,
++        clock: Callable[[], float] = time.time,
++    ) -> None:
++        self.config = config
++        self.images = images  # S3ImageStore or None
++        self.matches = matches  # DynamoMatchStore or None
++        self.factory = factory
++        self.clock = clock
++        self.access_key_id = config.aws_access_key_id
++        self.source = "env"  # "env" until keys arrive through the admin route
++        self.updated_at: Optional[float] = None
++        self.account: str = ""
++        self._lock = asyncio.Lock()
++
++    def check(self, creds: AwsCredentials) -> tuple[Clients, dict[str, Any]]:
++        """Blocking: build clients and call STS. Raises CredentialError when AWS says no."""
++        try:
++            clients = self.factory(self.config, creds)
++            identity = clients.sts.get_caller_identity()
++        except CredentialError:
++            raise
++        except Exception as exc:  # noqa: BLE001 - botocore errors, network errors
++            raise CredentialError(f"AWS rejected these keys ({type(exc).__name__}).", explain(exc)) from exc
++        return clients, identity
++
++    def swap(self, creds: AwsCredentials, clients: Clients, identity: dict[str, Any]) -> None:
++        """Runs on the event loop: in-flight uploads finish with the old client, new ones use these."""
++        if self.images is not None and clients.s3 is not None:
++            self.images.client = clients.s3
++        if self.matches is not None and clients.dynamodb is not None:
++            self.matches.client = clients.dynamodb
++        self.access_key_id = creds.access_key_id
++        self.source = "admin"
++        self.updated_at = self.clock()
++        self.account = str(identity.get("Account", ""))
++
++    async def rotate(self, creds: AwsCredentials) -> dict[str, Any]:
++        async with self._lock:  # two scripts at once: one after the other
++            clients, identity = await asyncio.to_thread(self.check, creds)
++            self.swap(creds, clients, identity)
++        return {**self.status(), "arn": str(identity.get("Arn", ""))}
++
++    def status(self) -> dict[str, Any]:
++        return {
++            "service": "game",
++            "source": self.source,
++            "accessKeyId": masked_key(self.access_key_id),
++            "fingerprint": key_fingerprint(self.access_key_id),
++            "updatedAt": int(self.updated_at * 1000) if self.updated_at else None,
++            "account": self.account,
++            "region": self.config.aws_region,
++            "s3": self.images is not None,
++            "dynamodb": self.matches is not None,
++        }
+diff --git a/server/config.py b/server/config.py
+index e1b96db..257bbf9 100644
+--- a/server/config.py
++++ b/server/config.py
+@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
+ DEFAULT_HOST = "127.0.0.1"
+ DEFAULT_PORT = 5000
+ MIN_SECRET_LENGTH = 32
++MIN_ADMIN_TOKEN_LENGTH = 32
+ 
+ 
+ class ConfigError(Exception):
+@@ -45,6 +46,9 @@ class Config:
+     creatures_table: str = ""
+     matches_table: str = ""
+     image_url_ttl_s: int = 3600
++    # Bearer token for /admin/aws-credentials (swap the AWS keys without a redeploy).
++    # Empty = the admin routes don't exist.
++    admin_token: str = field(default="", repr=False)
+ 
+     @property
+     def aws_enabled(self) -> bool:
+@@ -177,6 +181,13 @@ def load_config(
+             file=sys.stderr,
+         )
+ 
++    admin_token = merged.get("ADMIN_TOKEN", "").strip()
++    if admin_token and len(admin_token) < MIN_ADMIN_TOKEN_LENGTH:
++        raise ConfigError(
++            f"ADMIN_TOKEN must be at least {MIN_ADMIN_TOKEN_LENGTH} characters (it guards the AWS keys). "
++            'Generate one with:  python -c "import secrets; print(secrets.token_urlsafe(48))"'
++        )
++
+     return Config(
+         host=host,
+         port=port,
+@@ -192,4 +203,5 @@ def load_config(
+         creatures_table=merged.get("DDB_CREATURES_TABLE", "").strip(),
+         matches_table=merged.get("DDB_MATCHES_TABLE", "").strip(),
+         image_url_ttl_s=_int_setting(merged, "IMAGE_URL_TTL_S", 3600),
++        admin_token=admin_token,
+     )
+diff --git a/server/http_app.py b/server/http_app.py
+index 220c57f..f742258 100644
+--- a/server/http_app.py
++++ b/server/http_app.py
+@@ -4,6 +4,9 @@ GET  /health      -> {"ok": true}             (Render health check)
+ GET  /images/{matchId}/{creatureId}.{webp|png}  -> a drawing (in-memory store, see images.py)
+ POST /dev/token   -> {token, user}            (only when ALLOW_DEV_LOGIN=1; stand-in for the REST
+                                                 API's /api/auth/login until Role D ships it)
++GET  /admin/aws-credentials -> which AWS keys are in use (masked)   } only when ADMIN_TOKEN is set,
++POST /admin/aws-credentials -> swap the AWS keys, no redeploy       } with "Authorization: Bearer
++                                                                      <ADMIN_TOKEN>" (aws_credentials.py)
+ 
+ CORS is open (`*`), as in the spec: auth uses bearer tokens, not cookies, and Capacitor
+ (https://localhost) and Electron (file://) need it.
+@@ -11,14 +14,19 @@ CORS is open (`*`), as in the spec: auth uses bearer tokens, not cookies, and Ca
+ 
+ from __future__ import annotations
+ 
++import hmac
+ import json
++import logging
+ import re
+ from typing import Any, Awaitable, Callable, Optional
+ 
+ from .auth import User, dev_user_id, mint_token, validate_username
++from .aws_credentials import AwsRuntime, CredentialError, parse_credentials
+ from .config import Config
+ from .images import ImageStore
+ 
++log = logging.getLogger("sketchmon")
++
+ _IMAGE_PATH = re.compile(r"^/images/([A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}\.(?:webp|png))$")
+ 
+ Scope = dict[str, Any]
+@@ -26,6 +34,7 @@ Receive = Callable[[], Awaitable[dict[str, Any]]]
+ Send = Callable[[dict[str, Any]], Awaitable[None]]
+ 
+ MAX_BODY_BYTES = 4096
++MAX_ADMIN_BODY_BYTES = 16 * 1024  # a Learner Lab session token alone is ~1 KB
+ CORS_HEADERS = [
+     (b"access-control-allow-origin", b"*"),
+     (b"access-control-allow-methods", b"GET, POST, OPTIONS"),
+@@ -50,7 +59,7 @@ async def _send_json(send: Send, status: int, body: Any, head_only: bool = False
+     await send({"type": "http.response.body", "body": b"" if head_only else payload})
+ 
+ 
+-async def _read_body(receive: Receive) -> bytes:
++async def _read_body(receive: Receive, limit: int = MAX_BODY_BYTES) -> bytes:
+     chunks: list[bytes] = []
+     size = 0
+     while True:
+@@ -59,7 +68,7 @@ async def _read_body(receive: Receive) -> bytes:
+             break
+         chunk = message.get("body", b"")
+         size += len(chunk)
+-        if size > MAX_BODY_BYTES:
++        if size > limit:
+             raise BodyTooLarge()
+         chunks.append(chunk)
+         if not message.get("more_body", False):
+@@ -68,7 +77,7 @@ async def _read_body(receive: Receive) -> bytes:
+ 
+ 
+ def create_http_app(
+-    config: Config, images: Optional[ImageStore] = None
++    config: Config, images: Optional[ImageStore] = None, aws: Optional[AwsRuntime] = None
+ ) -> Callable[[Scope, Receive, Send], Awaitable[None]]:
+     async def app(scope: Scope, receive: Receive, send: Send) -> None:
+         if scope["type"] == "lifespan":
+@@ -110,6 +119,10 @@ def create_http_app(
+             await send({"type": "http.response.body", "body": b"" if method == "HEAD" else data})
+             return
+ 
++        if path == "/admin/aws-credentials" and config.admin_token:
++            await _admin_aws(config, aws, scope, method, receive, send)
++            return
++
+         if path == "/dev/token" and config.allow_dev_login:
+             if method != "POST":
+                 await _send_json(send, 405, {"error": "Use POST."})
+@@ -147,3 +160,49 @@ async def _dev_token(config: Config, receive: Receive, send: Send) -> None:
+     await _send_json(
+         send, 200, {"token": token, "user": {"userId": user.user_id, "username": user.username}}
+     )
++
++
++def _bearer(scope: Scope) -> str:
++    for name, value in scope.get("headers", []):
++        if name.lower() == b"authorization":
++            text = value.decode("latin-1").strip()
++            return text[7:].strip() if text.lower().startswith("bearer ") else ""
++    return ""
++
++
++async def _admin_aws(
++    config: Config, aws: Optional[AwsRuntime], scope: Scope, method: str, receive: Receive, send: Send
++) -> None:
++    """GET: which keys are in use. POST {accessKeyId, secretAccessKey, sessionToken}: swap them."""
++    if not hmac.compare_digest(_bearer(scope).encode(), config.admin_token.encode()):
++        await _send_json(send, 401, {"error": "Wrong or missing admin token."})
++        return
++    if method not in ("GET", "POST"):
++        await _send_json(send, 405, {"error": "Use GET or POST."})
++        return
++    if aws is None:
++        await _send_json(send, 409, {"error": "AWS is off on this server (no S3_BUCKET / DDB_* tables set)."})
++        return
++    if method == "GET":
++        await _send_json(send, 200, aws.status())
++        return
++    try:
++        raw = await _read_body(receive, MAX_ADMIN_BODY_BYTES)
++        creds = parse_credentials(json.loads(raw or b"{}"))
++    except BodyTooLarge:
++        await _send_json(send, 413, {"error": "Body too large."})
++        return
++    except (ValueError, UnicodeDecodeError):
++        await _send_json(send, 400, {"error": "Body must be JSON."})
++        return
++    except CredentialError as exc:
++        await _send_json(send, 400, {"error": str(exc), "hint": exc.hint})
++        return
++    try:
++        result = await aws.rotate(creds)
++    except CredentialError as exc:
++        log.warning("AWS key rotation refused: %s %s", exc, exc.hint)
++        await _send_json(send, 400, {"error": str(exc), "hint": exc.hint})
++        return
++    log.info("AWS keys rotated through /admin: now %s (account %s)", creds.masked(), result.get("account"))
++    await _send_json(send, 200, result)
+diff --git a/tests/test_aws_credentials.py b/tests/test_aws_credentials.py
+new file mode 100644
+index 0000000..05acbd2
+--- /dev/null
++++ b/tests/test_aws_credentials.py
+@@ -0,0 +1,198 @@
++"""POST/GET /admin/aws-credentials: swap the AWS keys of a running server (no boto3 needed)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from dataclasses import replace
++
++import pytest
++
++from server.aws_credentials import (
++    AwsCredentials,
++    AwsRuntime,
++    Clients,
++    CredentialError,
++    key_fingerprint,
++    parse_credentials,
++)
++from server.config import ConfigError, load_config
++from server.http_app import create_http_app
++
++ADMIN = "a" * 48
++NEW = {"accessKeyId": "ASIANEWKEY0000001234", "secretAccessKey": "s" * 40, "sessionToken": "t" * 900}
++
++
++def make_config(**extra):
++    env = {
++        "JWT_SECRET": "j" * 64,
++        "ADMIN_TOKEN": ADMIN,
++        "AWS_ACCESS_KEY_ID": "ASIAOLDKEY0000005678",
++        "AWS_SECRET_ACCESS_KEY": "old",
++        "AWS_SESSION_TOKEN": "oldtok",
++        "S3_BUCKET": "bucket",
++        "DDB_CREATURES_TABLE": "c",
++        "DDB_MATCHES_TABLE": "m",
++        **extra,
++    }
++    return load_config(env)
++
++
++class FakeSts:
++    def __init__(self, error=None):
++        self.error = error
++
++    def get_caller_identity(self):
++        if self.error:
++            raise self.error
++        return {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/voclabs/user1"}
++
++
++class Store:
++    def __init__(self, client):
++        self.client = client
++
++
++def runtime(error=None):
++    seen = []
++
++    def factory(config, creds):
++        seen.append(creds)
++        return Clients(s3=f"s3:{creds.access_key_id}", dynamodb=f"ddb:{creds.access_key_id}", sts=FakeSts(error))
++
++    images, matches = Store("s3:old"), Store("ddb:old")
++    rt = AwsRuntime(make_config(), images, matches, factory=factory, clock=lambda: 1000.0)
++    return rt, images, matches, seen
++
++
++async def call(app, method, path, body=b"", token=ADMIN):
++    sent = []
++    messages = [{"type": "http.request", "body": body, "more_body": False}]
++
++    async def receive():
++        return messages.pop(0) if messages else {"type": "http.disconnect"}
++
++    async def send(message):
++        sent.append(message)
++
++    headers = [(b"authorization", f"Bearer {token}".encode())] if token is not None else []
++    await app({"type": "http", "method": method, "path": path, "headers": headers}, receive, send)
++    raw = sent[1]["body"] if len(sent) > 1 else b""
++    return sent[0]["status"], (json.loads(raw) if raw else None)
++
++
++def run(coro):
++    return asyncio.run(coro)
++
++
++# ---- config ------------------------------------------------------------------------------------
++
++
++def test_admin_token_is_optional_secret_and_long():
++    assert make_config().admin_token == ADMIN
++    assert ADMIN not in repr(make_config())
++    assert make_config(ADMIN_TOKEN="").admin_token == ""
++    with pytest.raises(ConfigError, match="ADMIN_TOKEN"):
++        make_config(ADMIN_TOKEN="short")
++
++
++# ---- parsing -----------------------------------------------------------------------------------
++
++
++def test_parse_accepts_lab_keys_and_trims():
++    creds = parse_credentials({**NEW, "accessKeyId": f"  {NEW['accessKeyId']} "})
++    assert creds == AwsCredentials(NEW["accessKeyId"], NEW["secretAccessKey"], NEW["sessionToken"])
++    assert NEW["secretAccessKey"] not in repr(creds) and NEW["sessionToken"] not in repr(creds)
++    assert creds.masked() == "ASIA…1234"
++
++
++@pytest.mark.parametrize(
++    "body",
++    [
++        None,
++        [],
++        {},
++        {**NEW, "accessKeyId": "asia-lowercase"},
++        {**NEW, "secretAccessKey": ""},
++        {**NEW, "secretAccessKey": "has space"},
++        {**NEW, "sessionToken": None, "accessKeyId": "ASIANOTOKEN000001234"},
++        {**NEW, "sessionToken": "x" * 5000},
++        {**NEW, "accessKeyId": 5},
++    ],
++)
++def test_parse_rejects_bad_bodies(body):
++    with pytest.raises(CredentialError):
++        parse_credentials(body)
++
++
++def test_permanent_keys_need_no_token():
++    assert parse_credentials({"accessKeyId": "AKIAPERMANENT0001234", "secretAccessKey": "x"}).session_token == ""
++
++
++# ---- runtime -----------------------------------------------------------------------------------
++
++
++def test_rotate_checks_then_swaps_both_clients():
++    rt, images, matches, seen = runtime()
++    assert rt.status()["source"] == "env"
++    result = run(rt.rotate(parse_credentials(NEW)))
++    assert seen[0].session_token == NEW["sessionToken"]
++    assert (images.client, matches.client) == (f"s3:{NEW['accessKeyId']}", f"ddb:{NEW['accessKeyId']}")
++    assert result["source"] == "admin" and result["accessKeyId"] == "ASIA…1234"
++    assert result["fingerprint"] == key_fingerprint(NEW["accessKeyId"])
++    assert result["account"] == "123456789012" and result["arn"].endswith("voclabs/user1")
++    assert result["updatedAt"] == 1_000_000
++
++
++def test_rejected_keys_change_nothing():
++    rt, images, matches, _ = runtime(error=RuntimeError("An error occurred (ExpiredToken) when calling..."))
++    with pytest.raises(CredentialError) as info:
++        run(rt.rotate(parse_credentials(NEW)))
++    assert "expired" in info.value.hint
++    assert (images.client, matches.client) == ("s3:old", "ddb:old")
++    assert rt.status()["source"] == "env" and rt.status()["accessKeyId"] == "ASIA…5678"
++
++
++# ---- HTTP --------------------------------------------------------------------------------------
++
++
++def test_routes_do_not_exist_without_admin_token():
++    rt, *_ = runtime()
++    app = create_http_app(replace(make_config(), admin_token=""), aws=rt)
++    assert run(call(app, "GET", "/admin/aws-credentials"))[0] == 404
++
++
++@pytest.mark.parametrize("token", [None, "", "wrong", ADMIN + "x"])
++def test_wrong_token_is_401_and_changes_nothing(token):
++    rt, images, *_ = runtime()
++    app = create_http_app(make_config(), aws=rt)
++    assert run(call(app, "POST", "/admin/aws-credentials", json.dumps(NEW).encode(), token=token))[0] == 401
++    assert images.client == "s3:old"
++
++
++def test_get_status_and_post_rotation():
++    rt, images, *_ = runtime()
++    app = create_http_app(make_config(), aws=rt)
++    status, body = run(call(app, "GET", "/admin/aws-credentials"))
++    assert status == 200 and body["source"] == "env" and body["s3"] and body["dynamodb"]
++    status, body = run(call(app, "POST", "/admin/aws-credentials", json.dumps(NEW).encode()))
++    assert status == 200 and body["source"] == "admin" and body["fingerprint"] == key_fingerprint(NEW["accessKeyId"])
++    assert NEW["secretAccessKey"] not in json.dumps(body)
++    assert images.client == f"s3:{NEW['accessKeyId']}"
++
++
++def test_post_errors_are_400_with_a_hint():
++    rt, *_ = runtime(error=RuntimeError("InvalidClientTokenId"))
++    app = create_http_app(make_config(), aws=rt)
++    assert run(call(app, "POST", "/admin/aws-credentials", b"not json"))[0] == 400
++    status, body = run(call(app, "POST", "/admin/aws-credentials", json.dumps({**NEW, "sessionToken": ""}).encode()))
++    assert status == 400 and "sessionToken" in body["error"]
++    status, body = run(call(app, "POST", "/admin/aws-credentials", json.dumps(NEW).encode()))
++    assert status == 400 and "recognise" in body["hint"]
++    status, _ = run(call(app, "POST", "/admin/aws-credentials", b"x" * 20000))
++    assert status == 413
++
++
++def test_aws_off_is_409():
++    app = create_http_app(make_config(), aws=None)
++    assert run(call(app, "GET", "/admin/aws-credentials"))[0] == 409
+-- 
+2.43.0
+
