@@ -1,0 +1,393 @@
+/* Battle screen: Pokémon Showdown layout (16:9 arena with cut-out sprites on platforms and
+   floating HP bars, the "What will X do?" control panel underneath, the battle log in a panel on
+   the right) wearing the app's Gartic Phone-style skin: outlined white panels, chunky 3D buttons,
+   rounded bold type. Colours come from tokens.css (--sd-*, --gp-*). The arena art is drawn with
+   CSS gradients (no copied assets). */
+
+/* ---------- Layout ---------- */
+
+.sd-battle { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); font-size: 14px; font-family: var(--sd-font); color: var(--sd-ink); }
+.sd-main,
+.sd-side {
+  background: var(--sd-panel);
+  border: 3px solid var(--gp-outline);
+  border-radius: var(--gp-radius);
+  box-shadow: 0 8px 0 rgb(20 8 60 / 0.45);
+}
+.sd-main { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.sd-side { position: relative; min-height: 320px; overflow: hidden; }
+.sd-side-head {
+  height: 46px;
+  line-height: 46px;
+  padding: 0 16px;
+  font-weight: 900;
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 3px dashed var(--gp-panel-soft);
+}
+
+/* ---------- Arena ---------- */
+
+.sd-field {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  user-select: none;
+  border: 3px solid var(--gp-outline);
+  border-radius: 16px;
+}
+.sd-backdrop {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--sd-sky-top), var(--sd-sky-bottom) 42%, var(--sd-ground-top) 42%, var(--sd-ground-bottom));
+}
+.sd-backdrop::before {
+  /* rolling hills on the horizon */
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 27%;
+  height: 15.5%;
+  background:
+    radial-gradient(38% 100% at 12% 100%, var(--sd-hills) 98%, transparent 100%),
+    radial-gradient(30% 85% at 48% 100%, color-mix(in srgb, var(--sd-hills) 80%, #000) 98%, transparent 100%),
+    radial-gradient(40% 110% at 88% 100%, var(--sd-hills) 98%, transparent 100%);
+}
+.sd-backdrop::after {
+  /* a couple of clouds */
+  content: '';
+  position: absolute;
+  inset: 0 0 60% 0;
+  background:
+    radial-gradient(7% 18% at 18% 30%, rgb(255 255 255 / 0.9) 98%, transparent),
+    radial-gradient(9% 22% at 23% 34%, rgb(255 255 255 / 0.9) 98%, transparent),
+    radial-gradient(8% 18% at 70% 22%, rgb(255 255 255 / 0.8) 98%, transparent),
+    radial-gradient(6% 15% at 75% 26%, rgb(255 255 255 / 0.8) 98%, transparent);
+}
+
+.sd-turn {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  padding: 2px 12px;
+  border: 2px solid var(--gp-outline);
+  border-radius: var(--radius-pill);
+  background: var(--gp-accent);
+  font-weight: 900;
+  font-size: 0.85rem;
+}
+.sd-clock { position: absolute; top: 8px; right: 8px; z-index: 3; }
+.sd-clock .timer { font-size: 0.85rem; padding: 2px 10px; }
+
+.sd-trainers { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: 4px; }
+.sd-trainers.foe { top: 40px; left: 8px; }
+.sd-trainers.mine { right: 8px; bottom: 8px; }
+.sd-trainer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 10px;
+  border: 2px solid var(--gp-outline);
+  border-radius: var(--radius-pill);
+  background: #fff;
+  font-size: 0.75rem;
+}
+.sd-trainer.out { opacity: 0.6; }
+.sd-trainer.out .sd-trainer-name { text-decoration: line-through; }
+.sd-trainer-name { font-weight: 900; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-pips { display: inline-flex; gap: 3px; }
+.sd-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--gp-outline);
+  background: linear-gradient(#ff5b5b 0 45%, var(--gp-outline) 45% 55%, #fff 55%);
+}
+.sd-pip.down { background: #b9b2cf; }
+
+/* A slot = status bar + sprite + platform, anchored at the creature's feet (left/top). */
+.sd-slot {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -100%);
+  z-index: 2;
+}
+.sd-slot.foe-0 { left: 45%; top: 59%; width: 16%; }
+.sd-slot.foe-1 { left: 65%; top: 50%; width: 14%; z-index: 1; }
+.sd-slot.foe-2 { left: 85%; top: 59%; width: 16%; }
+.sd-slot.me { left: 21%; top: 98%; width: 25%; z-index: 4; }
+.sd-slot.targetable { cursor: pointer; }
+.sd-slot.targetable:hover .sd-sprite img { filter: drop-shadow(0 0 6px #fff59d) drop-shadow(0 0 2px var(--gp-accent)); }
+.sd-slot.targetable:hover .sd-statbar { background: var(--gp-accent); }
+
+/* The sprite takes the trimmed drawing's own shape (wide or tall), capped at 1.25x the slot width,
+   so the HP bar sits right above the creature's head and its feet touch the platform. */
+.sd-slot { container-type: inline-size; }
+.sd-sprite-box { position: relative; width: 100%; min-height: 40cqw; display: flex; align-items: flex-end; justify-content: center; z-index: 2; }
+.sd-sprite { width: 100%; display: flex; justify-content: center; opacity: 0; transition: opacity 0.2s; }
+.sd-sprite.ready { opacity: 1; }
+.sd-sprite img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 125cqw;
+  min-width: 60cqw;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 0 rgb(36 18 79 / 0.25));
+  animation: sd-idle 2.6s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+.sd-slot.foe-1 .sd-sprite img { animation-delay: -0.8s; }
+.sd-slot.foe-2 .sd-sprite img { animation-delay: -1.6s; }
+.sd-sprite.enter img { animation: sd-enter 0.45s ease-out, sd-idle 2.6s ease-in-out 0.45s infinite; }
+.sd-sprite.fainted img { animation: sd-faint 0.6s ease-in forwards; }
+.sd-sprite-blank {
+  width: 70cqw;
+  height: 70cqw;
+  margin: 0 auto;
+  border: 3px dashed rgb(36 18 79 / 0.45);
+  border-radius: 50% 50% 40% 40%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: bold;
+  color: rgb(36 18 79 / 0.5);
+}
+.sd-sprite.fainted .sd-sprite-blank { animation: sd-faint 0.6s ease-in forwards; }
+@keyframes sd-idle { 50% { transform: scaleY(0.97) translateY(1%); } }
+@keyframes sd-enter {
+  from { transform: scale(0.1); opacity: 0; filter: brightness(4); }
+  70% { transform: scale(1.08); opacity: 1; }
+  to { transform: scale(1); filter: drop-shadow(0 3px 0 rgb(0 0 0 / 0.18)); }
+}
+@keyframes sd-faint { to { transform: translateY(45%) scaleY(0.4); opacity: 0; } }
+
+.sd-platform {
+  width: 130%;
+  aspect-ratio: 5 / 1;
+  margin-top: -14%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 40%, var(--sd-platform) 55%, var(--sd-platform-edge) 70%, transparent 72%);
+  z-index: 1;
+}
+
+.sd-dmg {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--gp-font);
+  font-size: 26px;
+  font-weight: 900;
+  color: #fff;
+  -webkit-text-stroke: 1.5px var(--gp-outline);
+  text-shadow: 0 3px 0 var(--gp-outline);
+  pointer-events: none;
+  animation: sd-dmg 0.8s ease-out forwards;
+  z-index: 5;
+}
+.sd-dmg.strong { color: var(--gp-accent); font-size: 32px; }
+.sd-dmg.weak { color: #d9d2f0; font-size: 21px; }
+@keyframes sd-dmg {
+  from { opacity: 0; transform: translate(-50%, 10px) scale(0.6); }
+  25% { opacity: 1; transform: translate(-50%, -6px) scale(1.15); }
+  to { opacity: 0; transform: translate(-50%, -30px) scale(1); }
+}
+
+/* Floating status bar, as above each Pokémon on Showdown */
+.sd-statbar {
+  width: max(100%, 132px);
+  margin-bottom: 6px;
+  font-size: 0.75rem;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 6px;
+  align-items: center;
+  padding: 3px 8px 5px;
+  border: 2px solid var(--gp-outline);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 3px 0 var(--gp-outline);
+  transition: background 0.15s;
+}
+.sd-statbar-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sd-statbar-name strong { font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-type { font-size: 0.65rem; line-height: 1; padding: 2px 4px; border-radius: 6px; border: 1.5px solid; flex-shrink: 0; }
+.sd-type.rock { background: var(--type-rock-bg); border-color: var(--type-rock); }
+.sd-type.paper { background: var(--type-paper-bg); border-color: var(--type-paper); }
+.sd-type.scissors { background: var(--type-scissors-bg); border-color: var(--type-scissors); }
+.sd-hpbar { height: 10px; border: 2px solid var(--gp-outline); border-radius: var(--radius-pill); background: var(--gp-panel-soft); overflow: hidden; }
+.sd-hpbar-fill { height: 100%; border-radius: inherit; transition: width 0.55s ease, background 0.3s; }
+.sd-hpbar-fill.high { background: var(--sd-hp-high); }
+.sd-hpbar-fill.mid { background: var(--sd-hp-mid); }
+.sd-hpbar-fill.low { background: var(--sd-hp-low); }
+.sd-statbar-hp { font-size: 0.7rem; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sd-statbar.ko { opacity: 0.55; }
+
+/* Messages shown over the arena while a turn plays back */
+.sd-message {
+  position: absolute;
+  left: 40%;
+  right: 10px;
+  bottom: 40px;
+  z-index: 6;
+  background: #fff;
+  border: 3px solid var(--gp-outline);
+  border-radius: 14px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1.45;
+  box-shadow: 0 4px 0 var(--gp-outline);
+}
+
+/* ---------- Controls ---------- */
+
+.sd-controls { display: flex; flex-direction: column; gap: 10px; min-height: 186px; padding: 2px 4px 4px; }
+.sd-whatdo { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1.05rem; font-weight: 800; }
+.sd-whatdo strong { font-weight: 900; }
+.sd-whatdo.waiting { flex: 1; justify-content: center; color: var(--sd-ink-muted); }
+.sd-playing { color: var(--sd-ink-muted); }
+.sd-menu h4 { margin: 0 0 6px; font-family: var(--gp-font); font-size: 0.75rem; font-weight: 900; color: var(--sd-ink-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.sd-moves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sd-move {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 4px 12px;
+  border: 3px solid var(--gp-outline);
+  border-radius: 14px;
+  font-family: var(--gp-font);
+  color: var(--sd-ink);
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 5px 0 var(--gp-outline);
+  transition: transform 0.06s, box-shadow 0.06s, filter 0.15s;
+}
+.sd-move.rock { background: var(--type-rock-bg); }
+.sd-move.paper { background: var(--type-paper-bg); }
+.sd-move.scissors { background: var(--type-scissors-bg); }
+.sd-move:hover:not(:disabled) { filter: brightness(1.04); }
+.sd-move:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 1px 0 var(--gp-outline); }
+.sd-move:disabled { opacity: 0.5; cursor: default; }
+.sd-move-name { font-size: 1rem; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-move-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 0.72rem; font-weight: 800; color: var(--sd-ink-muted); }
+.sd-move-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-eff { white-space: nowrap; }
+.sd-eff.x2 { color: #1b8a34; font-weight: 900; }
+.sd-eff.x05 { color: #b3261e; }
+.sd-move kbd,
+.sd-switch kbd {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  font-family: var(--gp-font);
+  font-size: 0.65rem;
+  font-weight: 900;
+  color: var(--sd-ink-muted);
+}
+
+.sd-switches { display: flex; flex-wrap: wrap; gap: 10px; }
+.sd-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  width: 190px;
+  padding: 4px 10px 6px 6px;
+  border: 3px solid var(--gp-outline);
+  border-radius: 14px;
+  background: #fff;
+  font-family: var(--gp-font);
+  font-size: 0.85rem;
+  color: var(--sd-ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 0 var(--gp-outline);
+  transition: transform 0.06s, box-shadow 0.06s;
+}
+.sd-switch:hover:not(:disabled) { background: var(--gp-accent); }
+.sd-switch:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--gp-outline); }
+.sd-switch:disabled { cursor: default; }
+.sd-switch.active { background: var(--gp-panel-soft); box-shadow: 0 1px 0 var(--gp-outline); transform: translateY(3px); }
+.sd-switch.fainted { opacity: 0.5; }
+.sd-switch.fainted .sd-icon { filter: grayscale(1); }
+.sd-switch .sd-icon { grid-row: 1 / span 2; }
+.sd-switch-name { font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-switch-hp { display: block; height: 7px; border: 1.5px solid var(--gp-outline); border-radius: var(--radius-pill); background: var(--gp-panel-soft); overflow: hidden; }
+.sd-switch-hp > span { display: block; height: 100%; }
+.sd-switch-hp > .high { background: var(--sd-hp-high); }
+.sd-switch-hp > .mid { background: var(--sd-hp-mid); }
+.sd-switch-hp > .low { background: var(--sd-hp-low); }
+.sd-icon { width: 34px; height: 34px; object-fit: contain; }
+.sd-icon.loading { opacity: 0; }
+.sd-icon.blank { display: inline-flex; align-items: center; justify-content: center; border: 2px dashed var(--sd-ink-muted); border-radius: 50%; color: var(--sd-ink-muted); font-weight: 900; }
+.sd-error { color: #d7263d; font-weight: 800; margin: 0; }
+
+/* ---------- Battle log ---------- */
+
+.sd-log { position: absolute; top: 46px; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 8px 16px 16px; font-size: 0.85rem; font-weight: 700; line-height: 1.45; }
+.sd-log-empty { color: var(--sd-ink-muted); }
+.sd-log-turn {
+  display: inline-block;
+  font-family: var(--gp-font);
+  font-size: 0.85rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 12px 0 4px;
+  padding: 1px 12px;
+  border: 2px solid var(--gp-outline);
+  border-radius: var(--radius-pill);
+  background: var(--gp-accent);
+}
+.sd-log-line { padding: 1px 0; }
+.sd-log-line.info { color: var(--sd-ink-muted); }
+.sd-log-line.good { color: #1b8a34; }
+.sd-log-line.bad { color: #b3261e; }
+.sd-log-line.strong { font-weight: 900; }
+.sd-log-line.weak { font-style: italic; color: var(--sd-ink-muted); }
+.sd-log-line.ko { font-weight: 900; }
+
+/* ---------- Narrower screens: log under the battle ---------- */
+
+@media (max-width: 1023px) {
+  .sd-battle { grid-template-columns: 1fr; }
+  .sd-side { height: 220px; min-height: 0; }
+}
+
+@media (max-width: 767px) {
+  .room-sd .room-inner { padding: 8px 6px 20px; }
+  .sd-main { padding: 8px; border-radius: 18px; }
+  .sd-field { border-radius: 12px; }
+  .sd-field { aspect-ratio: 1 / 0.92; }
+  .sd-backdrop { background: linear-gradient(var(--sd-sky-top), var(--sd-sky-bottom) 36%, var(--sd-ground-top) 36%, var(--sd-ground-bottom)); }
+  .sd-backdrop::before { top: 23%; height: 13%; }
+  .sd-slot.foe-0 { left: 17%; top: 55%; width: 24%; }
+  .sd-slot.foe-1 { left: 50%; top: 48%; width: 22%; }
+  .sd-slot.foe-2 { left: 83%; top: 55%; width: 24%; }
+  .sd-slot.me { left: 30%; top: 98%; width: 34%; }
+  .sd-slot.foe .sd-sprite img { max-height: 95cqw; }
+  .sd-slot.me .sd-sprite img { max-height: 105cqw; }
+  .sd-turn { top: auto; left: auto; right: 6px; bottom: 62px; }
+  .sd-clock { top: auto; right: 6px; bottom: 34px; }
+  .sd-statbar { width: max(100%, 84px); font-size: 10px; }
+  .sd-trainers.foe { display: none; }
+  .sd-message { left: 6px; right: 6px; bottom: 6px; font-size: 11px; z-index: 7; }
+  .sd-moves { grid-template-columns: 1fr; }
+  .sd-move { min-height: var(--tap); }
+  .sd-switch { flex: 1 1 140px; width: auto; min-height: var(--tap); }
+  .sd-statbar { padding: 2px 6px 4px; }
+}

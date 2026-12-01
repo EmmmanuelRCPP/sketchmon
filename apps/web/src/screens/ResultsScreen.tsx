@@ -26,7 +26,9 @@ export function ResultsScreen({ room, onLeave }: { room: RoomState; onLeave: () 
     <div className="stack">
       <div className="banner win">
         <div className="label">{results ? ENDED_BY[results.endedBy] : ''}</div>
-        <h1 style={{ margin: 0 }}>🏆 {headline}</h1>
+        <h1 style={{ margin: 0 }}>
+          <span aria-hidden>🏆</span> {headline}
+        </h1>
       </div>
 
       <div className="row" style={{ justifyContent: 'center' }}>
@@ -35,7 +37,7 @@ export function ResultsScreen({ room, onLeave }: { room: RoomState; onLeave: () 
             Play again
           </button>
         ) : (
-          <span className="muted">Waiting for the host to play again…</span>
+          <span className="on-bg muted">Waiting for the host to play again…</span>
         )}
         <button className="btn secondary" onClick={onLeave}>
           Leave
@@ -43,7 +45,9 @@ export function ResultsScreen({ room, onLeave }: { room: RoomState; onLeave: () 
       </div>
       {again.error && <p className="error center">{again.error}</p>}
 
-      <h2>All creatures</h2>
+      <h2 className="on-bg" style={{ marginTop: 12 }}>
+        All creatures
+      </h2>
       <div className="grid">
         {ordered.map((c) => (
           <div key={c.id} className="stack" style={{ gap: 6 }}>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '@sketchmon/shared';
 import { navigate } from '../lib/router';
+import { Avatar } from '../components/Gartic';
 import { useEmit } from '../lib/useEmit';
 import { useStore } from '../store/useStore';
 
@@ -30,39 +31,53 @@ export function HomeScreen() {
       .slice(0, ROOM_CODE_LENGTH);
 
   return (
-    <main className="page narrow stack">
-      <h1>Hi, {user?.username}!</h1>
-      <section className="card stack">
-        <h2>Start a match</h2>
-        <p className="muted">Create a room and invite 3 friends with the code.</p>
-        <button className="btn block" onClick={onCreate} disabled={create.busy}>
-          {create.busy ? 'Creating…' : 'Create room'}
-        </button>
-        {create.error && <p className="error">{create.error}</p>}
-      </section>
+    <main className="page medium stack">
+      <div className="home-hero">
+        {user && <Avatar player={{ username: user.username, seat: 0 }} size={84} />}
+        <h1 className="on-bg" style={{ margin: 0 }}>
+          Hi, {user?.username}!
+        </h1>
+        <p className="on-bg muted" style={{ margin: 0 }}>
+          Ready to draw some monsters?
+        </p>
+      </div>
 
-      <form className="card stack" onSubmit={onJoin}>
-        <h2>Join a room</h2>
-        <div className="field">
-          <label htmlFor="code">Room code</label>
-          <input
-            id="code"
-            className="input code"
-            placeholder="ABCD"
-            autoComplete="off"
-            autoCapitalize="characters"
-            value={code}
-            onChange={(e) => setCode(cleanCode(e.target.value))}
-          />
-        </div>
-        {join.error && <p className="error">{join.error}</p>}
-        <button className="btn secondary block" disabled={code.length !== ROOM_CODE_LENGTH || join.busy}>
-          Join
-        </button>
-      </form>
+      <div className="home-panels">
+        <section className="card">
+          <h2 style={{ margin: 0 }}>Start a match</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Create a room and invite 3 friends with the code.
+          </p>
+          <div className="grow-space" />
+          <button className="btn block big" onClick={onCreate} disabled={create.busy}>
+            <span aria-hidden>▶</span> {create.busy ? 'Creating…' : 'Create room'}
+          </button>
+          {create.error && <p className="error">{create.error}</p>}
+        </section>
+
+        <form className="card" onSubmit={onJoin}>
+          <h2 style={{ margin: 0 }}>Join a room</h2>
+          <div className="field">
+            <label htmlFor="code">Room code</label>
+            <input
+              id="code"
+              className="input code"
+              placeholder="ABCD"
+              autoComplete="off"
+              autoCapitalize="characters"
+              value={code}
+              onChange={(e) => setCode(cleanCode(e.target.value))}
+            />
+          </div>
+          {join.error && <p className="error">{join.error}</p>}
+          <button className="btn secondary block" disabled={code.length !== ROOM_CODE_LENGTH || join.busy}>
+            Join
+          </button>
+        </form>
+      </div>
 
       <button className="btn secondary block" onClick={() => navigate('/gallery')}>
-        My gallery
+        <span aria-hidden>🖼️</span> My gallery
       </button>
     </main>
   );

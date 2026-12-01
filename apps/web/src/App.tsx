@@ -45,7 +45,7 @@ function JoinRedirect({ code }: { code: string }) {
     const c = code.toUpperCase();
     void game.emitAck('room:join', { code: c }).finally(() => navigate(`/room/${c}`, { replace: true }));
   }, [code]);
-  return <main className="page narrow center muted">Joining {code.toUpperCase()}…</main>;
+  return <main className="page narrow center on-bg muted">Joining {code.toUpperCase()}…</main>;
 }
 
 export function App() {

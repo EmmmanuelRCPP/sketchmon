@@ -32,7 +32,7 @@ export type Connection = 'connecting' | 'online' | 'reconnecting' | 'offline';
 export interface LogLine {
   id: number;
   text: string;
-  tone: 'normal' | 'good' | 'bad' | 'info';
+  tone: 'normal' | 'good' | 'bad' | 'info' | 'turn' | 'strong' | 'weak' | 'ko';
 }
 
 export interface AppState {
@@ -43,7 +43,11 @@ export interface AppState {
   battleLog: LogLine[];
   /** True while a battle:turn is being played back event by event. */
   playing: boolean;
+  /** The event being animated right now (sprite lunge, hit flash, damage number). */
+  fx: BattleFx | null;
 }
+
+export type BattleFx = BattleEvent & { seq: number };
 
 export const useStore = create<AppState>({
   auth: null,
@@ -51,6 +55,7 @@ export const useStore = create<AppState>({
   connection: 'online',
   battleLog: [],
   playing: false,
+  fx: null,
 });
 
 // ---- Incoming server events -------------------------------------------------------------
@@ -67,12 +72,35 @@ export function receiveRoomState(state: RoomState | null) {
     return;
   }
   const prev = useStore.getState().room;
-  const battleLog = state?.phase === 'battle' && prev?.phase !== 'battle' ? [] : useStore.getState().battleLog;
+  const battleLog = state?.phase === 'battle' && prev?.phase !== 'battle' ? battleIntro(state) : useStore.getState().battleLog;
   useStore.setState({ room: state, battleLog });
 }
 
-const PLAYBACK_MS = 600;
+/** Opening lines of the log, as in Showdown: who is battling and who each player sends out. */
+function battleIntro(room: RoomState): LogLine[] {
+  const names = room.players.map((p) => p.username);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('');
+  const lines: Omit<LogLine, 'id'>[] = [{ text: `Battle started between ${list}!`, tone: 'info' }];
+  for (const p of room.players) {
+    const c = room.creatures.find((x) => x.id === room.battle?.active[p.userId]);
+    if (c) lines.push({ text: `${p.username} sent out ${c.name}!`, tone: 'normal' });
+  }
+  return lines.map((l) => ({ ...l, id: ++logId }));
+}
+
+/** Time each BattleEvent gets on screen (attack lunge, hit flash, HP drain). */
+export const PLAYBACK_MS = 800;
+/** Pause after the last event so the final HP and KO are readable before the next turn. */
+export const PLAYBACK_TAIL_MS = 400;
+
+/**
+ * How long clients spend playing back a turn. The server must not start the next turn's
+ * 30 s action timer (or let bots act) until this has passed, or the player never gets a move.
+ */
+export const playbackDuration = (eventCount: number) => eventCount * PLAYBACK_MS + PLAYBACK_TAIL_MS;
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let fxSeq = 0;
 
 /** `battle:turn`: play its events one by one (~600 ms each), then show the newest room:state. */
 let turnsQueued = 0;
@@ -82,11 +110,14 @@ export function receiveBattleTurn(payload: { turn: number; events: BattleEvent[]
   turnsQueued++;
   useStore.setState({ playing: true });
   queue = queue.then(async () => {
-    pushLog({ text: `Turn ${payload.turn}`, tone: 'info' });
+    pushLog({ text: `Turn ${payload.turn}`, tone: 'turn' });
     for (const event of payload.events) {
+      useStore.setState({ fx: { ...event, seq: ++fxSeq } });
       applyEvent(event);
       await wait(PLAYBACK_MS);
     }
+    useStore.setState({ fx: null });
+    await wait(PLAYBACK_TAIL_MS);
     if (--turnsQueued > 0) return;
     useStore.setState({ playing: false });
     if (pendingRoom !== undefined) {
@@ -111,34 +142,40 @@ function applyEvent(event: BattleEvent) {
   const patch = (id: string, fn: (c: Creature) => Creature) =>
     room.creatures.map((c) => (c.id === id ? fn(c) : c));
 
+  const ownerOf = (c: Creature | undefined, start = true) =>
+    c ? (c.ownerId === me ? (start ? 'Your' : 'your') : `${player(c.ownerId)}'s`) : '';
+
   let next: RoomState = room;
   switch (event.kind) {
     case 'attack': {
       const a = creature(event.attackerId);
       const t = creature(event.targetId);
-      const note = event.multiplier === 2 ? ' (super effective!)' : event.multiplier === 0.5 ? ' (not very effective)' : '';
-      pushLog({
-        text: `${a?.name ?? '?'} hits ${t?.name ?? '?'} for ${event.damage}${note}${event.ko ? ' — KO!' : ''}`,
-        tone: t?.ownerId === me ? 'bad' : a?.ownerId === me ? 'good' : 'normal',
-      });
+      const tone: LogLine['tone'] = t?.ownerId === me ? 'bad' : a?.ownerId === me ? 'good' : 'normal';
+      pushLog({ text: `${ownerOf(a)} ${a?.name ?? '?'} attacked ${ownerOf(t, false)} ${t?.name ?? '?'}!`, tone: 'normal' });
+      if (event.multiplier === 2) pushLog({ text: "It's super effective!", tone: 'strong' });
+      if (event.multiplier === 0.5) pushLog({ text: "It's not very effective...", tone: 'weak' });
+      pushLog({ text: `(${t?.name ?? '?'} lost ${event.damage} HP!)`, tone });
+      if (event.ko) pushLog({ text: `${t?.name ?? '?'} fainted!`, tone: 'ko' });
       next = { ...room, creatures: patch(event.targetId, (c) => ({ ...c, hp: Math.max(0, c.hp - event.damage) })) };
       break;
     }
     case 'fizzle':
-      pushLog({ text: `${creature(event.attackerId)?.name ?? '?'}'s attack on ${player(event.targetPlayerId)} fizzled`, tone: 'normal' });
+      pushLog({ text: `${creature(event.attackerId)?.name ?? '?'} attacked ${player(event.targetPlayerId)}... but there was no target!`, tone: 'normal' });
       break;
     case 'switch':
     case 'autoSend': {
       const toId = event.kind === 'switch' ? event.toId : event.creatureId;
-      pushLog({
-        text: `${player(event.playerId)} ${event.kind === 'switch' ? 'switches to' : 'sends out'} ${creature(toId)?.name ?? '?'}`,
-        tone: 'info',
-      });
+      const to = creature(toId)?.name ?? '?';
+      if (event.kind === 'switch') {
+        const from = creature(event.fromId)?.name ?? '?';
+        pushLog({ text: event.playerId === me ? `${from}, come back!` : `${player(event.playerId)} withdrew ${from}!`, tone: 'info' });
+      }
+      pushLog({ text: event.playerId === me ? `Go! ${to}!` : `${player(event.playerId)} sent out ${to}!`, tone: 'info' });
       if (room.battle) next = { ...room, battle: { ...room.battle, active: { ...room.battle.active, [event.playerId]: toId } } };
       break;
     }
     case 'eliminated':
-      pushLog({ text: `${player(event.playerId)} is out of creatures!`, tone: event.playerId === me ? 'bad' : 'info' });
+      pushLog({ text: event.playerId === me ? 'You are out of creatures!' : `${player(event.playerId)} is out of creatures!`, tone: event.playerId === me ? 'bad' : 'info' });
       next = { ...room, players: room.players.map((p) => (p.userId === event.playerId ? { ...p, eliminated: true } : p)) };
       break;
   }

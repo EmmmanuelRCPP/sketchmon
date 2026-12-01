@@ -1,7 +1,9 @@
+// Prompt phase, laid out like Gartic Phone's "write" step: step counter and clock on top,
+// a big heading, one wide input with a DONE button, and who's done along the bottom.
+
 import { useState, type FormEvent } from 'react';
-import { LIMITS, type RoomState } from '@sketchmon/shared';
-import { PlayerSeats } from '../components/PlayerSeats';
-import { Timer } from '../components/Timer';
+import { DRAW_ROUNDS, LIMITS, type RoomState } from '@sketchmon/shared';
+import { DoneStrip, RingTimer, StepChip } from '../components/Gartic';
 import { useEmit } from '../lib/useEmit';
 
 export function PromptScreen({ room }: { room: RoomState }) {
@@ -12,54 +14,47 @@ export function PromptScreen({ room }: { room: RoomState }) {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (trimmed.length < LIMITS.promptMin || done) return;
     await submit.emit('prompt:submit', { text: trimmed });
   };
 
   return (
-    <div className="stack">
-      <div className="row spread">
-        <h2 style={{ margin: 0 }}>Write a creature prompt</h2>
-        <Timer endsAt={room.phaseEndsAt} />
+    <section className="gp-panel gp-stage">
+      <header className="gp-stage-head">
+        <StepChip step={1} total={1 + DRAW_ROUNDS} />
+        <RingTimer endsAt={room.phaseEndsAt} />
+      </header>
+
+      <div className="gp-hero" aria-hidden>
+        <span>✍️</span>
       </div>
+      <h1 className="gp-title">Write a creature prompt</h1>
+      <p className="gp-sub">Someone else will have to draw it. Make it weird!</p>
 
-      {done ? (
-        <section className="card center stack">
-          <h3>Prompt sent!</h3>
-          <p className="muted">Waiting for the others…</p>
-        </section>
-      ) : (
-        <form className="card stack" onSubmit={onSubmit}>
-          <p className="muted" style={{ margin: 0 }}>
-            Someone else will have to draw it. Be creative!
-          </p>
-          <div className="field">
-            <label htmlFor="prompt">Your prompt</label>
-            <textarea
-              id="prompt"
-              className="input"
-              placeholder="a toaster with wings"
-              maxLength={LIMITS.promptMax}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  if (trimmed) e.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-            <span className="muted small" style={{ textAlign: 'right' }}>
-              {text.length}/{LIMITS.promptMax}
-            </span>
-          </div>
-          {submit.error && <p className="error">{submit.error}</p>}
-          <button className="btn block" disabled={trimmed.length < LIMITS.promptMin || submit.busy}>
-            Submit prompt
-          </button>
-        </form>
-      )}
+      <form className="gp-write" onSubmit={onSubmit}>
+        <div className="gp-input-wrap">
+          <input
+            className="gp-input"
+            placeholder="a toaster with wings"
+            maxLength={LIMITS.promptMax}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={done}
+            aria-label="Your prompt"
+            autoFocus
+          />
+          <span className="gp-count">
+            {text.length}/{LIMITS.promptMax}
+          </span>
+        </div>
+        <button className="gp-btn primary" disabled={done || trimmed.length < LIMITS.promptMin || submit.busy}>
+          <span aria-hidden>✔</span> {done ? 'Sent' : 'Done'}
+        </button>
+      </form>
+      {submit.error && <p className="gp-error">{submit.error}</p>}
+      {done && <p className="gp-waiting">Waiting for the other players…</p>}
 
-      <PlayerSeats players={room.players} meId={room.me.userId} showDone />
-    </div>
+      <DoneStrip players={room.players} meId={room.me.userId} />
+    </section>
   );
 }

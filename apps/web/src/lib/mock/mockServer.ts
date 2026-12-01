@@ -29,13 +29,16 @@ import {
   type RolledStats,
   type RoomState,
 } from '@sketchmon/shared';
-import { useStore, receiveBattleTurn, receiveRoomState } from '../../store/useStore';
+import { useStore, playbackDuration, receiveBattleTurn, receiveRoomState } from '../../store/useStore';
 import { mockSaveMatch } from '../api';
 import type { AckOf, EventName, GameTransport, PayloadOf } from '../game';
 import { blankDrawing, botDoodle } from './doodle';
 
 const SPEED = Math.max(1, Number(new URLSearchParams(window.location.search).get('speed')) || 1);
 const ms = (n: number) => n / SPEED;
+/** ?speed shortens the battle turn too, but never below this, so a human can still pick a move. */
+const MIN_TURN_MS = 10_000;
+const turnMs = () => Math.max(MIN_TURN_MS, ms(TIMERS_MS.battleTurn));
 
 const TYPES: CreatureType[] = ['rock', 'paper', 'scissors'];
 const BOT_NAMES = ['Pip', 'Mox', 'Zee', 'Lulu', 'Bramble', 'Nib'];
@@ -73,6 +76,8 @@ interface MockRoom {
     battleEndsAt: number;
     actions: Record<string, BattleAction>;
     lastTurnEvents: BattleEvent[];
+    /** Set once a knockout win is decided, while the last turn plays back. */
+    over?: boolean;
   };
   results?: { winnerIds: string[]; endedBy: EndedBy };
 }
@@ -300,18 +305,23 @@ function startBattle() {
   nextTurn();
 }
 
-function nextTurn() {
+/**
+ * Start the next turn. `playbackMs` is how long clients will spend animating the turn that just
+ * resolved: the action timer and the bots only start after it, otherwise the turn times out
+ * (auto-attack) while the player is still watching the last one, and turns chain on their own.
+ */
+function nextTurn(playbackMs = 0) {
   const b = room!.battle!;
   b.turn += 1;
   b.actions = {};
-  b.turnEndsAt = Date.now() + ms(TIMERS_MS.battleTurn);
+  b.turnEndsAt = Date.now() + playbackMs + turnMs();
   const turn = b.turn;
-  later(() => room?.battle?.turn === turn && room.phase === 'battle' && resolve(), ms(TIMERS_MS.battleTurn));
+  later(() => room?.battle?.turn === turn && room.phase === 'battle' && resolve(), playbackMs + turnMs());
   for (const bot of room!.players.filter((p) => p.bot && b.snapshot.alivePlayers.includes(p.userId))) {
     later(() => {
       if (room?.phase !== 'battle' || room.battle?.turn !== turn) return;
       act(bot.userId, botChoose(bot.userId));
-    }, ms(800 + Math.random() * 2500));
+    }, playbackMs + ms(800 + Math.random() * 2500));
   }
   broadcast();
 }
@@ -336,6 +346,7 @@ function botChoose(botId: string): BattleAction {
 
 function act(playerId: string, action: BattleAction) {
   const b = room!.battle!;
+  if (b.over) return;
   b.actions[playerId] = action;
   room!.players.find((p) => p.userId === playerId)!.done = true;
   if (b.snapshot.alivePlayers.every((p) => b.actions[p])) resolve();
@@ -345,6 +356,7 @@ function act(playerId: string, action: BattleAction) {
 function resolve() {
   const r = room!;
   const b = r.battle!;
+  if (b.over) return;
   const result = resolveTurn(b.snapshot, b.actions, Math.random);
   b.snapshot = result.snapshot;
   b.lastTurnEvents = result.events;
@@ -356,8 +368,14 @@ function resolve() {
     p.done = false;
   }
   receiveBattleTurn({ turn: b.turn, events: result.events });
-  if (result.winnerIds) return finish(result.winnerIds, 'knockout');
-  nextTurn(); // stale timers from the old turn check the turn number and do nothing
+  if (result.winnerIds) {
+    b.over = true;
+    // Let the final KO play out before Results replaces the battle screen.
+    const t = b.turn;
+    later(() => room?.battle?.turn === t && finish(result.winnerIds!, 'knockout'), playbackDuration(result.events.length));
+    return;
+  }
+  nextTurn(playbackDuration(result.events.length)); // stale timers from the old turn check the turn number and do nothing
 }
 
 function finish(winnerIds: string[], endedBy: EndedBy) {
@@ -474,7 +492,7 @@ const handlers: Handlers = {
     const r = requirePhase('battle');
     const b = r.battle!;
     const id = me().userId;
-    if (turn !== b.turn) fail('WRONG_PHASE', 'That turn is over.');
+    if (turn !== b.turn || b.over) fail('WRONG_PHASE', 'That turn is over.');
     if (!b.snapshot.alivePlayers.includes(id)) fail('WRONG_PHASE', 'You are spectating.');
     if (b.actions[id]) fail('ALREADY_SUBMITTED', 'You already acted this turn.');
     if (action.kind === 'attack' && (action.targetPlayerId === id || !b.snapshot.alivePlayers.includes(action.targetPlayerId)))

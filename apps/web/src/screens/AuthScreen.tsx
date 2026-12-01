@@ -35,9 +35,16 @@ export function AuthScreen() {
 
   return (
     <main className="page narrow">
-      <div className="center" style={{ margin: '24px 0' }}>
-        <h1>Draw it. Battle it.</h1>
-        <p className="muted">Sketch creatures from your friends' prompts, then send them into battle.</p>
+      <div className="center stack" style={{ margin: '28px 0 24px', alignItems: 'center' }}>
+        <div className="logo">
+          Sketch<span>mon</span>
+        </div>
+        <h1 className="on-bg" style={{ margin: '12px 0 0' }}>
+          Draw it. Battle it.
+        </h1>
+        <p className="on-bg muted" style={{ margin: 0 }}>
+          Sketch creatures from your friends' prompts, then send them into battle.
+        </p>
       </div>
       <form className="card stack" onSubmit={submit} noValidate>
         <div className="tabs" role="tablist">
@@ -76,7 +83,7 @@ export function AuthScreen() {
             {error}
           </p>
         )}
-        <button className="btn block" disabled={busy}>
+        <button className="btn block big" disabled={busy}>
           {busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}
         </button>
       </form>

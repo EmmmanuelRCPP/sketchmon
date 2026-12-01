@@ -1,4 +1,5 @@
 // Mock only: quick procedural "drawings" for bot players, plus a blank canvas for timeouts.
+// Like real drawings, these have a transparent background so they sit on the battle arena.
 
 import type { CreatureType } from '@sketchmon/shared';
 
@@ -13,8 +14,6 @@ function makeCanvas() {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, 512, 512);
   return { c, ctx };
 }
 

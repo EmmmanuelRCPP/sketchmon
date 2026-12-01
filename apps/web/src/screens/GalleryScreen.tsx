@@ -35,7 +35,9 @@ export function GalleryScreen() {
   return (
     <main className="page stack">
       <div className="row spread">
-        <h1 style={{ margin: 0 }}>My gallery</h1>
+        <h1 className="on-bg" style={{ margin: 0 }}>
+          My gallery
+        </h1>
         <button className="btn secondary small" onClick={() => navigate('/')}>
           ← Home
         </button>
@@ -65,7 +67,7 @@ export function GalleryScreen() {
       </div>
 
       {items === null ? (
-        <p className="muted">Loading…</p>
+        <p className="on-bg muted">Loading…</p>
       ) : shown.length === 0 ? (
         <section className="card center">
           <p className="muted" style={{ margin: 0 }}>

@@ -35,38 +35,42 @@ export function RoomScreen({ code }: { code: string }) {
       <main className="page narrow center stack">
         {joinError ? (
           <>
-            <h2>Couldn't join {code}</h2>
-            <p className="error">{joinError}</p>
+            <h2 className="on-bg">Couldn't join {code}</h2>
+            <p className="error on-bg">{joinError}</p>
             <button className="btn" onClick={() => navigate('/', { replace: true })}>
               Back home
             </button>
           </>
         ) : (
-          <p className="muted">Joining room {code}…</p>
+          <p className="on-bg muted">Joining room {code}…</p>
         )}
       </main>
     );
   }
 
   const inMatch = room.phase !== 'lobby' && room.phase !== 'results';
+  // Pre-battle phases use the Gartic Phone look, the battle uses the Pokémon Showdown look.
+  const theme = room.phase === 'battle' ? 'sd' : room.phase === 'results' ? 'plain' : 'gp';
 
   return (
-    <main className={`page${room.phase === 'lobby' || room.phase === 'prompt' ? ' medium' : ''}`}>
-      <div className="row spread" style={{ marginBottom: 16 }}>
-        <span className="muted small">
-          Room <strong>{room.code}</strong>
-        </span>
-        {room.phase !== 'results' && (
-          <button className="btn secondary small" onClick={() => leave(inMatch)}>
-            Leave
-          </button>
-        )}
+    <main className={`room room-${theme} phase-${room.phase}`}>
+      <div className="room-inner">
+        <div className="room-bar">
+          <span className="room-bar-title">
+            {room.phase === 'battle' ? 'Battle · ' : ''}Room <strong>{room.code}</strong>
+          </span>
+          {room.phase !== 'results' && (
+            <button className="room-leave" onClick={() => leave(inMatch)}>
+              {room.phase === 'battle' ? 'Forfeit' : 'Leave'}
+            </button>
+          )}
+        </div>
+        {room.phase === 'lobby' && <LobbyScreen room={room} />}
+        {room.phase === 'prompt' && <PromptScreen room={room} />}
+        {room.phase === 'draw' && <DrawScreen key={room.round} room={room} />}
+        {room.phase === 'battle' && room.battle && <BattleScreen room={room} />}
+        {room.phase === 'results' && <ResultsScreen room={room} onLeave={() => leave(false)} />}
       </div>
-      {room.phase === 'lobby' && <LobbyScreen room={room} />}
-      {room.phase === 'prompt' && <PromptScreen room={room} />}
-      {room.phase === 'draw' && <DrawScreen key={room.round} room={room} />}
-      {room.phase === 'battle' && room.battle && <BattleScreen room={room} />}
-      {room.phase === 'results' && <ResultsScreen room={room} onLeave={() => leave(false)} />}
     </main>
   );
 }

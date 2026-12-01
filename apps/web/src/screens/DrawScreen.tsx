@@ -1,9 +1,13 @@
+// Draw round, laid out like Gartic Phone's draw step: "time to draw" banner with the prompt and
+// the clock on top, tools + canvas in the middle, DONE at the bottom right. Sketchmon's extra
+// steps (name, type, dice roll) sit in a side panel next to the canvas.
+
 import { useEffect, useRef, useState } from 'react';
 import { DRAW_ROUNDS, LIMITS, type CreatureType, type RolledStats, type RoomState } from '@sketchmon/shared';
 import { DiceRoll } from '../components/DiceRoll';
 import { DrawingCanvas, type DrawingCanvasHandle } from '../components/DrawingCanvas';
-import { PlayerSeats } from '../components/PlayerSeats';
-import { Timer, useSecondsLeft } from '../components/Timer';
+import { DoneStrip, RingTimer, StepChip } from '../components/Gartic';
+import { useSecondsLeft } from '../components/Timer';
 import { TYPE_INFO } from '../components/TypeBadge';
 import { useEmit } from '../lib/useEmit';
 import { game } from '../lib/game';
@@ -49,48 +53,55 @@ export function DrawScreen({ room }: { room: RoomState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secsLeft, done]);
 
+  const doneCount = room.players.filter((p) => p.done).length;
+  const head = (
+    <header className="gp-stage-head">
+      <div className="gp-chips">
+        <StepChip step={1 + round} total={1 + DRAW_ROUNDS} />
+        <span className="gp-chip-soft">
+          {doneCount}/{room.players.length} done
+        </span>
+      </div>
+      <div className="gp-draw-banner">
+        <span className="gp-draw-kicker">{done ? 'Nice drawing!' : "Hey, it's time to draw!"}</span>
+        <span className="gp-draw-prompt">{assignment?.prompt ?? '…'}</span>
+      </div>
+      <RingTimer endsAt={room.phaseEndsAt} />
+    </header>
+  );
+
   if (done) {
     return (
-      <div className="stack">
-        <div className="row spread">
-          <h2 style={{ margin: 0 }}>
-            Round {round}/{DRAW_ROUNDS} submitted
-          </h2>
-          <Timer endsAt={room.phaseEndsAt} />
+      <section className="gp-panel gp-stage">
+        {head}
+        <div className="gp-hero" aria-hidden>
+          <span>🎨</span>
         </div>
-        <section className="card center">
-          <p className="muted" style={{ margin: 0 }}>
-            Nice! Waiting for the others to finish…
-          </p>
-        </section>
-        <PlayerSeats players={room.players} meId={room.me.userId} showDone />
-      </div>
+        <h1 className="gp-title">
+          Round {round}/{DRAW_ROUNDS} submitted
+        </h1>
+        <p className="gp-waiting">Waiting for the other players to finish…</p>
+        <DoneStrip players={room.players} meId={room.me.userId} />
+      </section>
     );
   }
 
   const canSubmit = !!rolled && !!type && name.trim().length >= LIMITS.nameMin && !submit.busy;
+  const missing = [!name.trim() && 'name it', !type && 'pick a type', !rolled && 'roll stats'].filter(Boolean).join(', ');
 
   return (
-    <div className="stack">
-      <div className="banner row spread">
-        <div>
-          <div className="label">
-            Round {round}/{DRAW_ROUNDS} · Draw this
-          </div>
-          <div className="prompt">“{assignment?.prompt ?? '…'}”</div>
-        </div>
-        <Timer endsAt={room.phaseEndsAt} />
-      </div>
+    <section className="gp-panel gp-stage wide">
+      {head}
 
-      <div className="draw-layout">
+      <div className="gp-draw-body">
         <DrawingCanvas ref={canvas} disabled={submit.busy} />
 
-        <aside className="card stack">
-          <div className="field">
+        <aside className="gp-side-panel">
+          <div className="gp-field">
             <label htmlFor="cname">Name</label>
             <input
               id="cname"
-              className="input"
+              className="gp-input small"
               placeholder="Sir Toastington"
               maxLength={LIMITS.nameMax}
               value={name}
@@ -98,11 +109,11 @@ export function DrawScreen({ room }: { room: RoomState }) {
             />
           </div>
 
-          <div className="field">
+          <div className="gp-field">
             <label>Type</label>
-            <div className="type-picker">
+            <div className="gp-types">
               {TYPES.map((t) => (
-                <button key={t} type="button" className={t} aria-pressed={type === t} onClick={() => setType(t)}>
+                <button key={t} type="button" className={`gp-type ${t}`} aria-pressed={type === t} onClick={() => setType(t)}>
                   <span className="icon" aria-hidden>
                     {TYPE_INFO[t].icon}
                   </span>
@@ -110,33 +121,29 @@ export function DrawScreen({ room }: { room: RoomState }) {
                 </button>
               ))}
             </div>
-            <span className="muted small">Rock beats Scissors, Scissors beats Paper, Paper beats Rock.</span>
+            <span className="gp-hint">Rock beats Scissors, Scissors beats Paper, Paper beats Rock.</span>
           </div>
 
-          <div className="field">
+          <div className="gp-field">
             <label>Stats</label>
             <DiceRoll stats={rolled} />
             {!rolled && (
-              <button type="button" className="btn secondary block" onClick={onRoll} disabled={roll.busy}>
-                🎲 Roll stats
+              <button type="button" className="gp-btn block" onClick={onRoll} disabled={roll.busy}>
+                <span aria-hidden>🎲</span> Roll stats
               </button>
             )}
-            {roll.error && <p className="error">{roll.error}</p>}
+            {roll.error && <p className="gp-error">{roll.error}</p>}
           </div>
-
-          {submit.error && <p className="error">{submit.error}</p>}
-          <button className="btn block" disabled={!canSubmit} onClick={() => type && send(name.trim(), type)}>
-            Submit creature
-          </button>
-          {!canSubmit && !submit.busy && (
-            <span className="muted small center">
-              {!name.trim() ? 'Name it, ' : ''}
-              {!type ? 'pick a type, ' : ''}
-              {!rolled ? 'roll stats, ' : ''}then submit.
-            </span>
-          )}
         </aside>
       </div>
-    </div>
+
+      <footer className="gp-stage-foot">
+        <span className="gp-hint">{canSubmit ? 'Looking good! Press Done to send it.' : missing ? `To finish: ${missing}.` : ''}</span>
+        {submit.error && <p className="gp-error">{submit.error}</p>}
+        <button className="gp-btn primary" disabled={!canSubmit} onClick={() => type && send(name.trim(), type)}>
+          <span aria-hidden>✔</span> Done
+        </button>
+      </footer>
+    </section>
   );
 }
