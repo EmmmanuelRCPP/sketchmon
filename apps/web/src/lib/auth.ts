@@ -1,14 +1,14 @@
 // Login state. Spec section 8: on web the token lives in sessionStorage (so 4 test tabs can be
 // 4 users); on Android and Windows in localStorage.
 //
-// Until the REST API (Role D) ships /api/auth/login and /api/auth/register, login goes to the game
-// server's dev-only POST /dev/token, which issues a real JWT for any valid username (the password is
-// checked for length here and otherwise ignored). With VITE_USE_MOCK=true no server is needed.
-// TODO (Role D): point `serverAuthRequest` at /api/auth/{login,register} on SERVER_URL.
+// Accounts live behind the REST API: POST /api/auth/register and /api/auth/login on SERVER_URL
+// return { token, user }; the same JWT then opens the game server's socket. With
+// VITE_USE_MOCK=true no server is needed.
 
 import { LIMITS, type AuthResponse } from '@sketchmon/shared';
 import { useStore } from '../store/useStore';
-import { SOCKET_URL, USE_MOCK } from './config';
+import { USE_MOCK } from './config';
+import { ApiError, apiRequest } from './http';
 import { kind } from './platform';
 
 const KEY = 'sketchmon:auth';
@@ -20,6 +20,18 @@ export function loadSavedAuth() {
     if (raw) useStore.setState({ auth: JSON.parse(raw) as AuthResponse });
   } catch {
     /* storage unavailable or corrupt: stay logged out */
+  }
+}
+
+/** At startup: a saved token the server no longer accepts (expired, other secret) logs out.
+ *  Being offline keeps the saved login. */
+export async function checkSavedAuth(): Promise<void> {
+  const auth = useStore.getState().auth;
+  if (USE_MOCK || !auth) return;
+  try {
+    await apiRequest('GET', '/api/me', { token: auth.token });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) logout();
   }
 }
 
@@ -37,29 +49,13 @@ async function mockAuthRequest(username: string): Promise<AuthResponse> {
   return { token: `mock-${Date.now()}`, user: { userId: `u_${username.toLowerCase()}`, username } };
 }
 
-/** Dev login on the game server (needs ALLOW_DEV_LOGIN=1 there). */
-async function serverAuthRequest(username: string): Promise<AuthResponse> {
-  let res: Response;
-  try {
-    res = await fetch(`${SOCKET_URL}/dev/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username }),
-    });
-  } catch {
-    throw new Error("Can't reach the game server. Is it running?");
-  }
-  const body = (await res.json().catch(() => null)) as (AuthResponse & { error?: string }) | null;
-  if (res.status === 404) throw new Error('Dev login is off on the game server (set ALLOW_DEV_LOGIN=1).');
-  if (!res.ok || !body?.token) throw new Error(body?.error || `Login failed (${res.status}).`);
-  return { token: body.token, user: body.user };
-}
-
 export async function login(mode: 'login' | 'register', username: string, password: string): Promise<void> {
-  const error = validateCredentials(username.trim(), password);
+  const name = username.trim();
+  const error = validateCredentials(name, password);
   if (error) throw new Error(error);
-  void mode; // the real API will have two endpoints; dev login and the mock treat them the same
-  const res = USE_MOCK ? await mockAuthRequest(username.trim()) : await serverAuthRequest(username.trim());
+  const res = USE_MOCK
+    ? await mockAuthRequest(name)
+    : await apiRequest<AuthResponse>('POST', `/api/auth/${mode}`, { body: { username: name, password } });
   try {
     storage().setItem(KEY, JSON.stringify(res));
   } catch {

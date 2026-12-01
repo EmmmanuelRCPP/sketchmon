@@ -51,18 +51,18 @@ npm run dev:server     # terminal 1
 npm run dev:web        # terminal 2
 ```
 
-### Play against the real game server
+### Play against the real servers
 
-The game server is the Python repo **SocketGameServerBackend** (`python -m server`, see its README). Start it with `ALLOW_DEV_LOGIN=1` in its `.env`, then:
+The backend is the repo **SocketGameServerBackend**, with two services (see its README): the game server (`python -m server`, port 5000) and the REST API for accounts and the gallery (`cd db && npm start`, port 3000). Both read that repo's `.env`, which needs the AWS keys. Then:
 
 ```bash
 npm install                         # picks up socket.io-client
 npm run build:shared
-cp apps/web/.env.example apps/web/.env.local   # VITE_SOCKET_URL=http://localhost:5000, VITE_USE_MOCK=false
-npm run dev:web                     # open 4 tabs at http://localhost:5173/ and log in as test1..test4
+cp apps/web/.env.example apps/web/.env.local   # VITE_SERVER_URL=:3000, VITE_SOCKET_URL=:5000, VITE_USE_MOCK=false
+npm run dev:web                     # open 4 tabs at http://localhost:5173/ and register test1..test4
 ```
 
-Until the REST API exists, login calls the game server's dev-only `POST /dev/token`: any valid username gets a real JWT, and the password only has to be 8+ characters.
+Login and register go to the REST API (`/api/auth/*`); the token it returns also opens the game socket. After a match, each player's Gallery shows their creatures, with images from S3. The AWS resources are shared with the demo, so test with throwaway accounts.
 
 ### Offline preview (no server needed)
 
@@ -116,4 +116,4 @@ Prerequisites, the shared signing key and troubleshooting: [`docs/BUILDING.md`](
 
 ## Testing 4 players locally
 
-Run the server and web app, then open 4 browser tabs. On web the login token is stored in sessionStorage, so each tab can be a different test user (`test1`–`test4`).
+Run both backend services and the web app, then open 4 browser tabs. On web the login token is stored in sessionStorage, so each tab can be a different test user (`test1`–`test4`, registered once).
