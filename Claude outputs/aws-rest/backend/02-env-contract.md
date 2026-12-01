@@ -7,7 +7,7 @@ The game server (Python, `server/`) and the REST API (Node, `db/`) run as **two 
 | Variable | Game server | REST API | Value |
 | --- | --- | --- | --- |
 | `JWT_SECRET` | ✅ | ✅ | same 64 random chars on both |
-| `AWS_REGION` | ✅ | ✅ | `us-west-1` |
+| `AWS_REGION` | ✅ | ✅ | `us-west-2` |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | ✅ | ✅ | keys of `sketchmon-server` |
 | `DDB_USERS_TABLE` | — | ✅ | `sketchmon-users` |
 | `DDB_CREATURES_TABLE` | ✅ | ✅ | `sketchmon-creatures` |
