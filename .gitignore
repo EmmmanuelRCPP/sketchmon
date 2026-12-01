@@ -5,6 +5,7 @@ build/
 !apps/desktop/build/
 apps/desktop/release/
 apps/desktop/web/
+apps/web/release/
 *.tsbuildinfo
 
 # Env and secrets (NEVER commit these)

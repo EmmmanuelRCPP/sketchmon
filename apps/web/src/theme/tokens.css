@@ -1,0 +1,96 @@
+/* Design tokens (spec section 8 "Look and feel"). Every colour, radius and font in the app comes
+   from here, so one edit restyles Web, Android and Windows together. Owner: Role C. */
+
+:root {
+  /* Surfaces. The whole app uses the Gartic Phone-style look: purple backdrop, white
+     panels with dark outlines, yellow primary buttons. */
+  --color-bg: #4a25a8;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1ecff;
+  --color-border: #24124f;
+  --color-ink: #2a1659;
+  --color-ink-muted: #7a6aa8;
+  --color-ink-inverse: #ffffff;
+
+  /* Brand + feedback */
+  --color-primary: #ffd23f;
+  --color-primary-hover: #ffc61a;
+  --color-primary-ink: #24124f;
+  --color-accent: #24124f;
+  --color-good: #2fb457;
+  --color-warn: #ffb020;
+  --color-bad: #e5383b;
+  --color-info: #7b4dff;
+
+  /* Creature types */
+  --type-rock: #8a6a4f;
+  --type-rock-bg: #f1e7dd;
+  --type-paper: #3c6fd6;
+  --type-paper-bg: #e3ecfb;
+  --type-scissors: #d64563;
+  --type-scissors-bg: #fbe3e8;
+
+  /* HP bar (green > 50%, amber > 20%, red below) */
+  --hp-high: #2e9e5b;
+  --hp-mid: #e8a317;
+  --hp-low: #d64545;
+
+  /* Shape */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --shadow-1: 0 5px 0 rgb(20 8 60 / 0.45);
+  --shadow-2: 0 8px 0 rgb(20 8 60 / 0.45);
+  --outline: 3px solid var(--color-border);
+
+  /* Type */
+  --font-body: 'Nunito', 'Baloo 2', 'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Nunito', 'Baloo 2', 'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Touch targets are at least 44px on the phone layout */
+  --tap: 44px;
+
+  /* Pre-battle screens (Lobby, Prompt, Draw): Gartic Phone-style look */
+  --gp-bg-top: #3a1d8f;
+  --gp-bg-bottom: #6b34d6;
+  --gp-pattern: rgb(255 255 255 / 0.07);
+  --gp-panel: #ffffff;
+  --gp-panel-soft: #f1ecff;
+  --gp-ink: #2a1659;
+  --gp-ink-muted: #7a6aa8;
+  --gp-outline: #24124f;
+  --gp-primary: #7b4dff;
+  --gp-primary-dark: #5530c4;
+  --gp-accent: #ffd23f;
+  --gp-good: #34c759;
+  --gp-radius: 22px;
+  --gp-font: 'Nunito', 'Baloo 2', 'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif;
+
+  /* Battle screen: Pokémon Showdown layout, Gartic skin */
+  --sd-panel: #ffffff;
+  --sd-panel-2: #f1ecff;
+  --sd-border: #24124f;
+  --sd-ink: #2a1659;
+  --sd-ink-muted: #7a6aa8;
+  --sd-sky-top: #8ec5ef;
+  --sd-sky-bottom: #d9efff;
+  --sd-hills: #7fb069;
+  --sd-ground-top: #a8d672;
+  --sd-ground-bottom: #78b04a;
+  --sd-platform: #c9e59a;
+  --sd-platform-edge: #8fbf5c;
+  --sd-hp-high: #00d64b;
+  --sd-hp-mid: #f2c200;
+  --sd-hp-low: #ff3b30;
+  --sd-font: var(--gp-font);
+}

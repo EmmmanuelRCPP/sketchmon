@@ -9,9 +9,31 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "android:sync": "npm run build && npx cap sync android"
+    "android:setup": "node scripts/android.mjs setup",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:apk": "npm run android:sync && node scripts/android.mjs apk",
+    "android:debug": "npm run android:sync && node scripts/android.mjs debug",
+    "android:icons": "npx --yes @capacitor/assets generate --android --iconBackgroundColor \"#4a25a8\" --splashBackgroundColor \"#4a25a8\""
   },
   "dependencies": {
-    "@sketchmon/shared": "*"
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/share": "^8.0.0",
+    "@sketchmon/shared": "*",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
   }
 }
