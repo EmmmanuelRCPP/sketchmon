@@ -16,6 +16,11 @@
     "dev:web": "npm run dev -w @sketchmon/web",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:web": "npm run build:shared && npm run build -w @sketchmon/web",
+    "android:setup": "npm run build:web && npm run android:setup -w @sketchmon/web",
+    "android:apk": "npm run build:shared && npm run android:apk -w @sketchmon/web",
+    "windows:start": "npm run build:web && npm run start -w @sketchmon/desktop",
+    "windows:exe": "npm run build:web && npm run dist -w @sketchmon/desktop"
   }
 }

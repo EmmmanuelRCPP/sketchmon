@@ -51,18 +51,28 @@ npm run dev:server     # terminal 1
 npm run dev:web        # terminal 2
 ```
 
-### Offline preview (no server needed)
+### Play against the real game server
 
-Until the game server exists, the web app runs against a local mock in `apps/web/src/lib/mock/`: you play a full match against 3 bots in one tab, with the real rules from `packages/shared`.
+The game server is the Python repo **SocketGameServerBackend** (`python -m server`, see its README). Start it with `ALLOW_DEV_LOGIN=1` in its `.env`, then:
 
 ```bash
-npm i -D typescript                 # once, at the repo root
-npm install
+npm install                         # picks up socket.io-client
 npm run build:shared
-npm run dev:web                     # open http://localhost:5173/
+cp apps/web/.env.example apps/web/.env.local   # VITE_SOCKET_URL=http://localhost:5000, VITE_USE_MOCK=false
+npm run dev:web                     # open 4 tabs at http://localhost:5173/ and log in as test1..test4
 ```
 
-Add `?speed=10` before the `#` (http://localhost:5173/?speed=10#/) to make every timer 10x shorter while testing. When `lib/socket.ts` is ready, point `lib/game.ts` at it and delete `lib/mock/`.
+Until the REST API exists, login calls the game server's dev-only `POST /dev/token`: any valid username gets a real JWT, and the password only has to be 8+ characters.
+
+### Offline preview (no server needed)
+
+Set `VITE_USE_MOCK=true` in `apps/web/.env.local` and the web app runs against a local mock in `apps/web/src/lib/mock/`: you play a full match against 3 bots in one tab, with the real rules from `packages/shared`.
+
+Add `?speed=10` before the `#` (http://localhost:5173/?speed=10#/) to make every timer 10x shorter while testing.
+
+### Game rules shared with the Python server
+
+The server reads the constants in `packages/shared/src/rules.ts` from a JSON copy. After changing `rules.ts`, run `npm run export:rules -w @sketchmon/shared` and copy `packages/shared/contract/rules.json` into the backend repo's `contract/` folder.
 
 The `package.json` files have scripts but almost no dependencies yet. Each role installs what they need into their workspace, using the package lists in the spec:
 
@@ -86,6 +96,16 @@ npm i -D typescript
 ```
 
 Commit the updated `package.json` files and `package-lock.json` in the same PR.
+
+### Android and Windows builds
+
+```bash
+npm run windows:exe     # -> apps/desktop/release/Sketchmon Setup <version>.exe
+npm run android:setup   # once, then:
+npm run android:apk     # -> apps/web/release/Sketchmon-<version>.apk
+```
+
+Prerequisites, the shared signing key and troubleshooting: [`docs/BUILDING.md`](docs/BUILDING.md).
 
 ## Working rules
 

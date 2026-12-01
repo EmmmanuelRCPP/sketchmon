@@ -1,0 +1,35 @@
+/* Per-platform tweaks. lib/nativeShell.ts puts .platform-android / .platform-windows on <html>.
+   Keep this tiny: the look itself comes from tokens.css and is the same everywhere. */
+
+/* Keep content clear of the Android status bar, display cutout and gesture bar.
+   env() is 0 where the WebView is already inset, so this is safe either way. */
+.platform-android .app {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+/* Native apps shouldn't let you select UI text or drag images around by accident. */
+.platform-android body,
+.platform-windows body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.platform-android input,
+.platform-android textarea,
+.platform-windows input,
+.platform-windows textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Shortcut hints on Windows buttons (<kbd>Enter</kbd> etc.). */
+.gp-btn kbd {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.75em;
+  opacity: 0.7;
+}

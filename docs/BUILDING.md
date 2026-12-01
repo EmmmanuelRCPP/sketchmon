@@ -1,0 +1,72 @@
+# Building the Android and Windows apps
+
+Both apps wrap the same web build (`apps/web/dist`), so anything that works in the browser works in them. The platform-specific bits live in `apps/web/src/lib/platform.ts` and `lib/nativeShell.ts` (spec section 9). Until `lib/game.ts` points at the real server, both apps run the offline preview against 3 bots, just like the web app.
+
+All commands run from the repo root on Windows (PowerShell or cmd), with Node 22.
+
+## Once, after pulling this
+
+```bash
+npm install            # adds Capacitor + Electron (Electron downloads itself on first launch)
+```
+
+Commit the updated `package-lock.json` with your next PR.
+
+## Windows: installer .exe
+
+```bash
+npm run windows:start  # optional: try it in a window first
+npm run windows:exe    # builds web -> copies it into apps/desktop/web -> electron-builder
+```
+
+Output: `apps/desktop/release/Sketchmon Setup 0.1.0.exe`. Run it like a real user: it installs per-user (no admin prompt) with a Start menu entry and a desktop shortcut. It is unsigned, so SmartScreen warns: **More info → Run anyway**.
+
+What's Windows-only:
+
+- **Save** on a creature opens the native Save dialog (PNG). **Share** does the same.
+- Shortcuts: `1`/`2`/`3` attack an opponent, `Shift+1`/`Shift+2` switch to a bench creature, `Enter` submits a drawing, `Ctrl+Z` undoes a stroke. Buttons show the keys.
+- Closing the window mid-match asks "Leave match?".
+- `Ctrl+Shift+I` opens dev tools in the installed app (handy for the "no console errors" check).
+
+## Android: signed release APK
+
+You need **Android Studio Otter (2025.2.1) or newer**: open it once so it installs the Android SDK. Capacitor 8 builds with its bundled JDK 21; the script finds both on its own.
+
+```bash
+npm run android:setup                              # once: creates apps/web/android/, portrait lock, release signing, icons
+node apps/web/scripts/android.mjs keystore         # once per TEAM (see below)
+npm run android:apk                                # every release
+```
+
+Output: `apps/web/release/Sketchmon-0.1.0.apk`. Copy it to a phone and install it (allow "Install unknown apps" for your file manager).
+
+**The keystore.** `keystore` creates `apps/web/android/sketchmon.jks` and `apps/web/android/keystore.properties` with a random password. Both are git-ignored. Only one person creates it; put **both files** in the team password manager, and everyone else copies them into `apps/web/android/`. If the key is lost, installed copies can't be updated; uninstall and reinstall instead.
+
+**Commit `apps/web/android/`** after `android:setup` (spec section 4). Build output, `local.properties` and the keystore files are already git-ignored.
+
+Debug build without a keystore: `npm run android:debug -w @sketchmon/web` → `apps/web/release/Sketchmon-0.1.0-debug.apk`.
+
+To run on a plugged-in phone from Android Studio: `npm run android:open -w @sketchmon/web`, then press Run.
+
+What's Android-only:
+
+- Haptics when your creature hits or gets hit (stronger on a KO) and when you win.
+- **Share** and **Save** open the native share sheet (Save to device, Drive, Photos, chat apps…).
+- Hardware back: mid-match it asks "Leave match?"; elsewhere it goes back, then exits from Home.
+- Locked to portrait.
+
+## When the real server is live
+
+`VITE_*` values are baked in at build time, so set `VITE_SERVER_URL` / `VITE_WEB_URL` to the production URLs in `apps/web/.env.production.local` before building the APK and EXE. Android only allows HTTPS servers.
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `No JDK found` / `No Android SDK found` | Install Android Studio Otter+, open it once, let it install the SDK. Or set `JAVA_HOME` (JDK 21) and `ANDROID_HOME`. |
+| `invalid source release: 21` | Gradle is on an older JDK. Unset `JAVA_HOME` (the script then uses Android Studio's) or point it at JDK 21. |
+| APK won't install ("App not installed") | It's unsigned (no `keystore.properties`), or a copy signed with a different key is installed. Uninstall the old one. |
+| Blank white window in the .exe | `apps/web/dist` was stale or missing. Run `npm run windows:exe` from the root, which rebuilds it. |
+| `Cannot find module 'electron/package.json'` | Run `npm install` at the repo root. |
+| `npx cap add android` fails on `dist` | Run `npm run build:web` first (`android:setup` from the root does this). |
+| Changed `capacitor.config.ts` or added a Capacitor plugin | `npm run android:sync -w @sketchmon/web`. |

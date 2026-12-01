@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { game } from '../lib/game';
+import { isMidMatch, leaveRoom } from '../lib/leaveRoom';
 import { navigate } from '../lib/router';
 import { useStore } from '../store/useStore';
 import { BattleScreen } from './BattleScreen';
@@ -24,11 +25,7 @@ export function RoomScreen({ code }: { code: string }) {
     });
   }, [code, inThisRoom]);
 
-  const leave = async (ask: boolean) => {
-    if (ask && !window.confirm('Leave match?')) return;
-    navigate('/', { replace: true });
-    await game.emitAck('room:leave', {});
-  };
+  const leave = (ask: boolean) => void leaveRoom(ask);
 
   if (!inThisRoom || !room) {
     return (
@@ -48,7 +45,7 @@ export function RoomScreen({ code }: { code: string }) {
     );
   }
 
-  const inMatch = room.phase !== 'lobby' && room.phase !== 'results';
+  const inMatch = isMidMatch(room.phase);
   // Pre-battle phases use the Gartic Phone look, the battle uses the Pokémon Showdown look.
   const theme = room.phase === 'battle' ? 'sd' : room.phase === 'results' ? 'plain' : 'gp';
 

@@ -11,6 +11,7 @@ import { useSecondsLeft } from '../components/Timer';
 import { TYPE_INFO } from '../components/TypeBadge';
 import { useEmit } from '../lib/useEmit';
 import { game } from '../lib/game';
+import { platform } from '../lib/platform';
 
 const TYPES: CreatureType[] = ['rock', 'paper', 'scissors'];
 /** Auto-submit this many seconds before the round ends, so the server gets our canvas. */
@@ -53,6 +54,20 @@ export function DrawScreen({ room }: { room: RoomState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secsLeft, done]);
 
+  // Windows shortcut (spec section 9): Enter submits once the creature is ready.
+  const submitRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!platform.supportsShortcuts) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if ((e.target as HTMLElement | null)?.tagName === 'BUTTON') return; // let buttons handle their own Enter
+      e.preventDefault();
+      submitRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const doneCount = room.players.filter((p) => p.done).length;
   const head = (
     <header className="gp-stage-head">
@@ -87,6 +102,10 @@ export function DrawScreen({ room }: { room: RoomState }) {
   }
 
   const canSubmit = !!rolled && !!type && name.trim().length >= LIMITS.nameMin && !submit.busy;
+  const submitNow = () => {
+    if (canSubmit && type) void send(name.trim(), type);
+  };
+  submitRef.current = submitNow;
   const missing = [!name.trim() && 'name it', !type && 'pick a type', !rolled && 'roll stats'].filter(Boolean).join(', ');
 
   return (
@@ -140,8 +159,9 @@ export function DrawScreen({ room }: { room: RoomState }) {
       <footer className="gp-stage-foot">
         <span className="gp-hint">{canSubmit ? 'Looking good! Press Done to send it.' : missing ? `To finish: ${missing}.` : ''}</span>
         {submit.error && <p className="gp-error">{submit.error}</p>}
-        <button className="gp-btn primary" disabled={!canSubmit} onClick={() => type && send(name.trim(), type)}>
+        <button className="gp-btn primary" disabled={!canSubmit} onClick={submitNow}>
           <span aria-hidden>✔</span> Done
+          {platform.supportsShortcuts && <kbd>Enter</kbd>}
         </button>
       </footer>
     </section>

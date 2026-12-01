@@ -11,6 +11,7 @@ import { RoomScreen } from './screens/RoomScreen';
 function TopBar() {
   const user = useStore((s) => s.auth?.user);
   const inRoom = useStore((s) => !!s.room);
+  const connection = useStore((s) => s.connection);
   return (
     <>
       <header className="topbar">
@@ -35,6 +36,15 @@ function TopBar() {
         )}
       </header>
       {usingMockServer && <div className="mock-banner">Offline preview: you're playing against 3 bots on this device.</div>}
+      {!usingMockServer && user && connection !== 'online' && (
+        <div className="mock-banner" role="status">
+          {connection === 'connecting'
+            ? 'Connecting to the game server…'
+            : connection === 'reconnecting'
+              ? 'Connection lost. Reconnecting…'
+              : 'Disconnected from the game server (this account may have connected from another tab or device). Reload to reconnect.'}
+        </div>
+      )}
     </>
   );
 }

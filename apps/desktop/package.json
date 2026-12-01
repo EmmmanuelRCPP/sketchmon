@@ -2,11 +2,19 @@
   "name": "@sketchmon/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Electron shell for Windows. Loads the built web app from ./web. Owner: Role D. See docs/SPEC.md sections 9-10.",
+  "description": "Sketchmon for Windows: draw creatures, battle them.",
+  "author": "Sketchmon Team",
   "main": "dist/main.js",
   "scripts": {
-    "copy-web": "node -e \"require('fs').cpSync('../web/dist','web',{recursive:true})\"",
-    "start": "npm run copy-web && electron .",
-    "dist": "npm run copy-web && electron-builder --win nsis"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "copy-web": "node scripts/copy-web.mjs",
+    "start": "npm run build && npm run copy-web && electron .",
+    "dist": "npm run build && npm run copy-web && electron-builder --config electron-builder.config.cjs --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
+    "typescript": "^5.9.0"
   }
 }
