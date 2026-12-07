@@ -57,7 +57,7 @@ What's Android-only:
 
 ## When the real server is live
 
-`VITE_*` values are baked in at build time, so set `VITE_SERVER_URL` / `VITE_WEB_URL` to the production URLs in `apps/web/.env.production.local` before building the APK and EXE. Android only allows HTTPS servers.
+`VITE_*` values are baked in at build time, so set `VITE_SERVER_URL` (REST API), `VITE_SOCKET_URL` (game server) and `VITE_WEB_URL` to the production URLs in `apps/web/.env.production.local` before building the APK and EXE. Android only allows HTTPS servers.
 
 ## Troubleshooting
 

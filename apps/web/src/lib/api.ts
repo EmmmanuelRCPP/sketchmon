@@ -1,8 +1,12 @@
-// REST calls (spec section 6). LOCAL MOCK for now: the gallery lives in this browser's
-// localStorage, written by the mock server when a match ends.
-// TODO (Role D): replace with fetch(`${import.meta.env.VITE_SERVER_URL}/gallery`) + JWT header.
+// REST calls (spec section 6): the player's gallery and stats from the REST API, with presigned
+// S3 image URLs (valid ~1 h). With VITE_USE_MOCK=true the gallery lives in this browser's
+// localStorage instead, written by the mock server when a match ends.
 
 import type { GalleryCreature, GalleryStats } from '@sketchmon/shared';
+import { useStore } from '../store/useStore';
+import { logout } from './auth';
+import { USE_MOCK } from './config';
+import { ApiError, apiRequest } from './http';
 
 const key = (userId: string) => `sketchmon:gallery:${userId}`;
 const MAX_SAVED = 30; // drawings are data URLs in the mock, so keep localStorage small
@@ -22,8 +26,23 @@ function read(userId: string): StoredGallery {
   return { creatures: [], stats: { matches: 0, wins: 0, creatures: 0 } };
 }
 
-export async function getGallery(userId: string): Promise<StoredGallery> {
-  return read(userId);
+export type Gallery = StoredGallery;
+
+/** The logged-in player's creatures (newest first) and stats. A refused token logs out. */
+export async function getGallery(userId: string): Promise<Gallery> {
+  if (USE_MOCK) return read(userId);
+  const token = useStore.getState().auth?.token;
+  try {
+    const [list, stats] = await Promise.all([
+      apiRequest<{ creatures: (Omit<GalleryCreature, 'imageUrl'> & { imageUrl: string | null })[] }>('GET', '/api/gallery', { token }),
+      apiRequest<GalleryStats>('GET', '/api/gallery/stats', { token }),
+    ]);
+    // imageUrl is null only if the server has no bucket configured: show the card without art.
+    return { creatures: list.creatures.map((c) => ({ ...c, imageUrl: c.imageUrl ?? '' })), stats };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) logout();
+    throw e;
+  }
 }
 
 /** Mock only: called by the mock server at Results. The real server saves to DynamoDB + S3. */
