@@ -1,6 +1,6 @@
 # Building the Android and Windows apps
 
-Both apps wrap the same web build (`apps/web/dist`), so anything that works in the browser works in them. The platform-specific bits live in `apps/web/src/lib/platform.ts` and `lib/nativeShell.ts` (spec section 9). Until `lib/game.ts` points at the real server, both apps run the offline preview against 3 bots, just like the web app.
+Both apps wrap the same web build (`apps/web/dist`), so anything that works in the browser works in them. The platform-specific bits live in `apps/web/src/lib/platform.ts` and `lib/nativeShell.ts` (see the README, section 3).
 
 All commands run from the repo root on Windows (PowerShell or cmd), with Node 22.
 
@@ -42,7 +42,7 @@ Output: `build/Sketchmon-0.1.0.apk`. Or double-click `scripts/build-android.cmd`
 
 **The keystore.** `keystore` creates `apps/web/android/sketchmon.jks` and `apps/web/android/keystore.properties` with a random password. Both are git-ignored. Only one person creates it; put **both files** in the team password manager, and everyone else copies them into `apps/web/android/`. If the key is lost, installed copies can't be updated; uninstall and reinstall instead.
 
-**Commit `apps/web/android/`** after `android:setup` (spec section 4). Build output, `local.properties` and the keystore files are already git-ignored.
+**Commit `apps/web/android/`** after `android:setup`. Build output, `local.properties` and the keystore files are already git-ignored.
 
 Debug build without a keystore: `npm run android:debug -w @sketchmon/web` → `build/Sketchmon-0.1.0-debug.apk`.
 

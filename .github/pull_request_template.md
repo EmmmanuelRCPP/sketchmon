@@ -1,6 +1,6 @@
 ## What this does
 
-<!-- One or two lines. Link the spec section, e.g. "docs/SPEC.md section 6". -->
+<!-- One or two lines. Link the README section it touches, if any. -->
 
 ## Role
 
