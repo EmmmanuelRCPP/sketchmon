@@ -1,11 +1,11 @@
 # Dependencies and builds
+# /build holds the finished APK + installer (too big for git: the .exe is >100 MB)
 node_modules/
 dist/
 build/
 !apps/desktop/build/
 apps/desktop/release/
 apps/desktop/web/
-apps/web/release/
 *.tsbuildinfo
 
 # Env and secrets (NEVER commit these)

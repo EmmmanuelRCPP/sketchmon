@@ -19,7 +19,7 @@ npm run windows:start  # optional: try it in a window first
 npm run windows:exe    # builds web -> copies it into apps/desktop/web -> electron-builder
 ```
 
-Output: `apps/desktop/release/Sketchmon Setup 0.1.0.exe`. Run it like a real user: it installs per-user (no admin prompt) with a Start menu entry and a desktop shortcut. It is unsigned, so SmartScreen warns: **More info → Run anyway**.
+Output: `build/Sketchmon Setup 0.1.0.exe` (electron-builder works in `apps/desktop/release/`, then the installer is copied to `build/`). Or double-click `scripts/build-windows.cmd`, which logs to `build/logs/build-windows.log`. Run it like a real user: it installs per-user (no admin prompt) with a Start menu entry and a desktop shortcut. It is unsigned, so SmartScreen warns: **More info → Run anyway**.
 
 What's Windows-only:
 
@@ -38,13 +38,13 @@ node apps/web/scripts/android.mjs keystore         # once per TEAM (see below)
 npm run android:apk                                # every release
 ```
 
-Output: `apps/web/release/Sketchmon-0.1.0.apk`. Copy it to a phone and install it (allow "Install unknown apps" for your file manager).
+Output: `build/Sketchmon-0.1.0.apk`. Or double-click `scripts/build-android.cmd`, which runs all three steps and logs to `build/logs/build-android.log`. Copy it to a phone and install it (allow "Install unknown apps" for your file manager).
 
 **The keystore.** `keystore` creates `apps/web/android/sketchmon.jks` and `apps/web/android/keystore.properties` with a random password. Both are git-ignored. Only one person creates it; put **both files** in the team password manager, and everyone else copies them into `apps/web/android/`. If the key is lost, installed copies can't be updated; uninstall and reinstall instead.
 
 **Commit `apps/web/android/`** after `android:setup` (spec section 4). Build output, `local.properties` and the keystore files are already git-ignored.
 
-Debug build without a keystore: `npm run android:debug -w @sketchmon/web` → `apps/web/release/Sketchmon-0.1.0-debug.apk`.
+Debug build without a keystore: `npm run android:debug -w @sketchmon/web` → `build/Sketchmon-0.1.0-debug.apk`.
 
 To run on a plugged-in phone from Android Studio: `npm run android:open -w @sketchmon/web`, then press Run.
 
@@ -70,3 +70,20 @@ What's Android-only:
 | `Cannot find module 'electron/package.json'` | Run `npm install` at the repo root. |
 | `npx cap add android` fails on `dist` | Run `npm run build:web` first (`android:setup` from the root does this). |
 | Changed `capacitor.config.ts` or added a Capacitor plugin | `npm run android:sync -w @sketchmon/web`. |
+
+## Android toolchain pins (Dec 8)
+
+Newer Android Studio versions bundle **JDK 25**, while Capacitor 8 is tested on AGP 8.13 + JDK 21. These pins make the build work on such machines. Don't undo them:
+
+- `android/gradle/wrapper/gradle-wrapper.properties` uses **Gradle 9.5.1**. Gradle 8.14.3 can't run on JDK 25, and AGP 8.13 breaks on Gradle 9.6+. **Decline** Android Studio's "upgrade Gradle / AGP" prompts for this project.
+- `android/settings.gradle` applies the foojay toolchain resolver, so Gradle downloads a JDK 21 for `@capacitor/filesystem` (`jvmToolchain(21)`). `scripts/android.mjs` then runs the whole build on that JDK 21 (order: `JAVA_HOME`, Gradle's JDK 21, Android Studio's JDK).
+- `android/app/build.gradle` skips the release "lint vital" pass; `android/gradle.properties` gives Gradle 2 GB of heap.
+- The first build needs about **2 GB free** on the drive with `%USERPROFILE%\.gradle`. `scripts/build-android.cmd` warns when there's less.
+- `npx cap add android` regenerates these files from Capacitor's template, so never re-add the platform. `cap sync` leaves them alone.
+
+| Error | Cause | Fix |
+| --- | --- | --- |
+| `...InternalProblems... removed in Gradle 9.6.0` | Gradle upgraded past 9.5 | Set the wrapper back to 9.5.1 |
+| `Unsupported class file major version 69` | Gradle 8.x running on JDK 25 | Use Gradle 9.5.1 (above) |
+| `Cannot find a Java installation ... languageVersion=21` | No JDK 21 and no toolchain resolver | Keep the foojay plugin in `settings.gradle` |
+| `There is not enough space on the disk` | Drive full | Free 2 GB+ (e.g. old `%USERPROFILE%\.gradle\wrapper\dists\gradle-*` folders, `apps/desktop/release/win-unpacked`) |

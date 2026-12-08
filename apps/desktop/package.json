@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "copy-web": "node scripts/copy-web.mjs",
     "start": "npm run build && npm run copy-web && electron .",
-    "dist": "npm run build && npm run copy-web && electron-builder --config electron-builder.config.cjs --win nsis --x64"
+    "dist": "npm run build && npm run copy-web && electron-builder --config electron-builder.config.cjs --win nsis --x64 && node scripts/collect-installer.mjs"
   },
   "devDependencies": {
     "electron": "^45.0.0",

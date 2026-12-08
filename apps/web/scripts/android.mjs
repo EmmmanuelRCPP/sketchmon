@@ -11,7 +11,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +35,30 @@ function run(cmd, args, opts = {}) {
 
 // ---- Toolchain discovery -------------------------------------------------------------------
 
+/** A JDK 21 that Gradle auto-provisioned into <GRADLE_USER_HOME>/jdks (settings.gradle applies the
+ *  foojay resolver, so the first build downloads one for @capacitor/filesystem's jvmToolchain(21)).
+ *  Capacitor 8 + AGP 8.13 are tested on JDK 21; newer Android Studio versions bundle JDK 25. */
+function findGradleJdk21() {
+  const root = join(process.env.GRADLE_USER_HOME || join(homedir(), '.gradle'), 'jdks');
+  if (!existsSync(root)) return undefined;
+  const dirs = [];
+  for (const d of readdirSync(root, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const top = join(root, d.name);
+    dirs.push(top);
+    for (const sub of readdirSync(top, { withFileTypes: true })) if (sub.isDirectory()) dirs.push(join(top, sub.name));
+  }
+  return dirs.find((dir) => {
+    const release = join(dir, 'release');
+    return existsSync(join(dir, 'bin', isWin ? 'java.exe' : 'java')) && existsSync(release) &&
+      /JAVA_VERSION="21[."]/.test(readFileSync(release, 'utf8'));
+  });
+}
+
 function findJavaHome() {
   const candidates = [
     process.env.JAVA_HOME,
+    findGradleJdk21(),
     // Android Studio's bundled JDK (JetBrains Runtime 21), which Capacitor 8 needs.
     isWin && join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Android', 'Android Studio', 'jbr'),
     isWin && join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Android Studio', 'jbr'),
@@ -206,7 +227,7 @@ function apk(release) {
   const built = join(ANDROID, 'app', 'build', 'outputs', 'apk', type, `app-${type}.apk`);
   if (!existsSync(built)) fail(`Build finished but ${built} is missing.`);
   const version = JSON.parse(readFileSync(join(WEB, 'package.json'), 'utf8')).version;
-  const outDir = join(WEB, 'release');
+  const outDir = join(WEB, '..', '..', 'build');
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `Sketchmon-${version}${release ? '' : '-debug'}.apk`);
   copyFileSync(built, out);

@@ -1,0 +1,11 @@
+// Lets Gradle download a JDK 21 for plugins that pin jvmToolchain(21) (e.g. @capacitor/filesystem)
+// when the build runs on a newer JDK, such as Android Studio's bundled JDK 25.
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+include ':app'
+include ':capacitor-cordova-android-plugins'
+project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
+
+apply from: 'capacitor.settings.gradle'

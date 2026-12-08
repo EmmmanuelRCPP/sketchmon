@@ -1,4 +1,5 @@
-// Windows installer config (spec section 10). Output: release/Sketchmon Setup <version>.exe
+// Windows installer config (spec section 10). electron-builder writes to release/ (scratch);
+// scripts/collect-installer.mjs then copies Sketchmon Setup <version>.exe to the repo's build/ folder.
 // JS rather than YAML so we can pin electronVersion to the installed Electron: npm workspaces
 // hoist it to the repo root, where electron-builder doesn't always look for it.
 

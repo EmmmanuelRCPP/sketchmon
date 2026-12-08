@@ -12,7 +12,6 @@
   },
   "scripts": {
     "build:shared": "npm run build -w @sketchmon/shared",
-    "dev:server": "npm run dev -w @sketchmon/server",
     "dev:web": "npm run dev -w @sketchmon/web",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",

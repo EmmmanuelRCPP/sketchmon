@@ -10,29 +10,28 @@ Deadline: **Tue Dec 1, 2026**. Feature freeze: **Sun Nov 29, 23:59**.
 
 ```
 sketchmon/
-  docs/SPEC.md              # the source of truth
+  build/                    # finished builds: Sketchmon-<version>.apk, Sketchmon Setup <version>.exe
+    logs/                   #   logs from the last scripts/build-*.cmd run
+  scripts/                  # build-android.cmd, build-windows.cmd (double-click to build)
+  docs/                     # SPEC.md (source of truth), BUILDING.md (how the builds are made)
   packages/shared/          # contract: types, socket events, rules, battle resolver  (Role A)
-  apps/server/              # Node + Express + Socket.IO                              (Roles A + D)
-    src/game/               #   rooms, state machine, timers, dice                    (A)
-    src/auth/ src/http/     #   bcrypt + JWT, REST routes                             (D)
-    src/aws/                #   DynamoDB + S3 clients                                 (D)
-    src/test/               #   vitest tests                                          (A)
   apps/web/                 # React + Vite app for all 3 platforms                    (Roles B + C + D)
     src/screens/            #   Auth, Home, Lobby, Prompt, Draw (B) · Battle, Results, Gallery (C)
     src/components/         #   DrawingCanvas, DiceRoll (B) · CreatureCard, HpBar, TypeBadge, Timer (C)
-    src/lib/                #   api, socket (B) · platform (D)
+    src/lib/                #   api, socket (B) · platform (D) · mock/ offline bots
     src/store/  src/theme/  #   Zustand store (B) · design tokens (C)
-    android/                #   created by `npx cap add android`                      (D)
+    scripts/android.mjs     #   Android setup / keystore / APK helper                 (D)
+    android/                #   Capacitor Android project                             (D)
   apps/desktop/             # Electron shell + installer for Windows                  (Role D)
 ```
 
-Empty folders hold a `.gitkeep`. Delete it when you add the first real file.
+The game server and REST API live in a separate repo, **SocketGameServerBackend** (see below).
 
 ## Roles
 
 | Role | Owns | Name |
 | --- | --- | --- |
-| A: Game server | `packages/shared`, `apps/server/src/game`, battle tests | |
+| A: Game server | `packages/shared`, game server (SocketGameServerBackend), battle tests | |
 | B: Pre-battle UI | Auth, Home, Lobby, Prompt, Draw, canvas, socket client | |
 | C: Battle UI + design | Theme, battle components, Battle, Results, Gallery | |
 | D: Data + platforms | AWS, auth + gallery API, Capacitor, Electron, deploys, release builds | |
@@ -44,11 +43,9 @@ Requires Node 22 (`nvm use` reads `.nvmrc`).
 ```bash
 git clone <repo-url> && cd sketchmon
 npm install
-cp apps/server/.env.example apps/server/.env      # ask Role D for real values
 cp apps/web/.env.example apps/web/.env.local
 npm run build:shared
-npm run dev:server     # terminal 1
-npm run dev:web        # terminal 2
+npm run dev:web        # needs the backend running (below), or VITE_USE_MOCK=true for offline play
 ```
 
 ### Play against the real servers
@@ -77,11 +74,6 @@ The server reads the constants in `packages/shared/src/rules.ts` from a JSON cop
 The `package.json` files have scripts but almost no dependencies yet. Each role installs what they need into their workspace, using the package lists in the spec:
 
 ```bash
-# Role A / D (server), spec section 6
-npm i -w @sketchmon/server express socket.io cors zod jsonwebtoken bcryptjs uuid \
-  @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb @aws-sdk/client-s3 @aws-sdk/s3-request-presigner
-npm i -D -w @sketchmon/server typescript tsx vitest @types/express @types/cors @types/jsonwebtoken @types/bcryptjs
-
 # Role B / C (web), spec section 8
 npm i -w @sketchmon/web react react-dom react-router-dom zustand socket.io-client perfect-freehand qrcode.react clsx
 npm i -D -w @sketchmon/web vite @vitejs/plugin-react typescript tailwindcss @types/react @types/react-dom
@@ -100,10 +92,12 @@ Commit the updated `package.json` files and `package-lock.json` in the same PR.
 ### Android and Windows builds
 
 ```bash
-npm run windows:exe     # -> apps/desktop/release/Sketchmon Setup <version>.exe
+npm run windows:exe     # -> build/Sketchmon Setup <version>.exe
 npm run android:setup   # once, then:
-npm run android:apk     # -> apps/web/release/Sketchmon-<version>.apk
+npm run android:apk     # -> build/Sketchmon-<version>.apk
 ```
+
+On Windows you can also double-click `scripts/build-windows.cmd` or `scripts/build-android.cmd`; they write a log to `build/logs/`.
 
 Prerequisites, the shared signing key and troubleshooting: [`docs/BUILDING.md`](docs/BUILDING.md).
 
